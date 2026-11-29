@@ -10,9 +10,11 @@ The examples are organized by workflow:
   simulation, differentiate a loss, and optimize physical or control parameters.
   See the [setup and validation guide](examples/backward/).
 
-Both sets use the [shared assets](assets/sim_data/). Inputs specific to one
-scene live with that example. Generated data goes to
-`output/examples/forward/` or `output/examples/backward/`.
+Forward examples use the original [forward assets](assets/sim_data/).
+Differentiable examples use their own meshes under
+[`examples/backward/assets/`](examples/backward/assets/) or next to the
+individual case. Generated data goes to `output/examples/forward/` or
+`output/examples/backward/`.
 
 ## Featured robotics example
 

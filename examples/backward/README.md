@@ -22,6 +22,9 @@ new or empty directory and `--gpu N` to select a device.
 Entry points below are relative to `examples/backward/`. An absolute
 script path works from any working directory.
 
+The differentiable samples load meshes from `assets/` in this directory or
+from their individual case folders, preserving the original inputs.
+
 | Entry point | Optimized input | Objective and default horizon |
 |---|---|---|
 | `0_check_libuipc/main.py` | Initial velocity self-test | Two-frame exact free-particle check |

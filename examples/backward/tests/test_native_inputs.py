@@ -21,7 +21,9 @@ def test_every_original_input_mesh_loads_with_nonzero_elements(opt_path):
     for state_file in opt["states"]:
         state = json.loads((opt_path.parent / state_file["path"]).read_text())
         for g in state["geometry"]:
-            mesh = transformed(read_mesh(opt_path.parent / g["mesh"]), g)
+            mesh_path = opt_path.parent / g["mesh"]
+            assert mesh_path.resolve().is_relative_to(opt_path.parent)
+            mesh = transformed(read_mesh(mesh_path), g)
             assert mesh.dim in (2, 3)
             assert len(mesh.cells) > 0
             assert np.all(mesh.measure() > 0)

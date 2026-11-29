@@ -65,7 +65,7 @@ def parser(description, *, frames, dt=0.01, inner=10):
         default=1e-14,
         help="Relative preconditioned-residual target for backward solves",
     )
-    result.add_argument("--assets", type=Path, default=SAMPLES_ROOT / "assets")
+    result.add_argument("--assets", type=Path, default=ROOT / "assets")
     result.add_argument(
         "--output", type=Path, help="New run directory (must not already contain results)"
     )

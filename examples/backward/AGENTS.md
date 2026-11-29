@@ -5,6 +5,9 @@ the shared optimization runner. The native adjoint lives in Libuipc's CUDA
 backend. When comparing revisions, record both repository commits and the
 Python interpreter that loaded `uipc`. Start with the [setup guide](README.md).
 
+Keep the original differentiable meshes under this directory. Do not
+substitute a forward asset or merge case-local meshes, even when names match.
+
 ## Find the owner of a change
 
 | Question | Where to look |

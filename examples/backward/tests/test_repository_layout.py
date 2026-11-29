@@ -30,7 +30,7 @@ def test_numbered_examples_and_validation_discovery():
     assert not list(ROOT.glob("**/fig6_static_bridge"))
 
 
-def test_forward_examples_resolve_shared_assets_from_another_directory(tmp_path, monkeypatch):
+def test_forward_examples_resolve_original_assets_from_another_directory(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     numbers = sorted(int(path.name.split("_", 1)[0])
                      for path in FORWARD.iterdir()
@@ -46,14 +46,24 @@ def test_forward_examples_resolve_shared_assets_from_another_directory(tmp_path,
     assert Path(paths["urdf_dir"]()) == SAMPLES_ROOT / "assets" / "sim_data" / "urdf"
 
 
-def test_backward_examples_use_shared_assets():
+def test_backward_examples_use_separate_assets(tmp_path, monkeypatch):
     from example_runtime import parser
 
+    monkeypatch.chdir(tmp_path)
     assets = parser("Asset path check", frames=1).parse_args([]).assets
-    assert assets == SAMPLES_ROOT / "assets"
-    assert not (ROOT / "assets").exists()
-    for name in ("grid10x10.obj", "cube2.obj", "bar_4.msh"):
-        assert (assets / "sim_data" / "trimesh" / name).is_file()
+    assert assets == ROOT / "assets"
+    for relative in (
+        "sim_data/tetmesh/bunny0.msh",
+        "sim_data/trimesh/cube.obj",
+        "sim_data/trimesh/cube2.obj",
+        "sim_data/trimesh/grid10x10.obj",
+    ):
+        mesh = assets / relative
+        assert mesh.is_file()
+        assert mesh.resolve().is_relative_to(ROOT)
+        forward_mesh = SAMPLES_ROOT / "assets" / relative
+        if forward_mesh.exists():
+            assert not mesh.samefile(forward_mesh)
 
 
 @pytest.mark.parametrize("relative", ADDITIONAL)

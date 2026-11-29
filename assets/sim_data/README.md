@@ -1,6 +1,5 @@
-# Shared simulation assets
+# Forward simulation assets
 
-Store meshes and robot models used by multiple examples here. A scene-specific
-mesh or target belongs next to the example that uses it. Both forward and
-differentiable examples resolve this directory from the checkout, not from
-the current working directory.
+This directory contains the original meshes and robot models for the forward
+examples and benchmarks. Differentiable examples keep their own assets under
+[`examples/backward/`](../../examples/backward/).

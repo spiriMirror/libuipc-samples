@@ -100,9 +100,9 @@ in the validation report.
   rejected. Automatic MMG/Gmsh remeshing and SLIM interior-node propagation
   are not part of the native port.
 
-The retained meshes and target data are unchanged. Shared meshes are stored
-once and referenced by both cases that use them. The notebooks call the
-same native entry points as the command line and never rewrite inputs.
+The retained meshes and target data are unchanged and remain with their
+original cases. The notebooks call the same native entry points as the
+command line and never rewrite inputs.
 
 The inspected external semantics were pinned to PolyFEM
 `ddadb5398f0fae2e825dedcf754aa7dd00bc3bb0`. The native ports are executable

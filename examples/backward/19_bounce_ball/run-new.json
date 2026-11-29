@@ -1,7 +1,7 @@
 {
     "geometry": [
         {
-            "mesh": "../../../assets/sim_data/trimesh/bar_4.msh",
+            "mesh": "bar_4.msh",
             "transformation": {
                 "translation": [
                     0,

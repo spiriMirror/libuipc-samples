@@ -6,7 +6,7 @@
             "surface_selection": 1
         },
         {
-            "mesh": "../../../assets/sim_data/tetmesh/stanford-bunny.msh",
+            "mesh": "stanford-bunny.obj_.msh",
             "transformation": {
                 "translation": [
                     0,
@@ -19,7 +19,7 @@
             "surface_selection": 2
         },
         {
-            "mesh": "../../../assets/sim_data/tetmesh/stanford-bunny.msh",
+            "mesh": "stanford-bunny.obj_.msh",
             "transformation": {
                 "translation": [
                     1,

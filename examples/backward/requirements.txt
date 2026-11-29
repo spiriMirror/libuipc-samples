@@ -1,0 +1,6 @@
+# Install pyuipc with differentiable CUDA support separately.
+numpy>=1.26
+torch>=2.4
+polyscope>=2.6,<3
+meshio>=5.3,<6
+pytest>=8

@@ -2,18 +2,28 @@
 
 A sample library for Libuipc.
 
-This library is a collection of sample programs that demonstrate how to use the Libuipc library.
+The examples are organized by workflow:
+
+- [Forward simulation](examples/forward/): the original Libuipc simulation,
+  robotics, and performance examples.
+- [Differentiable simulation](examples/backward/): examples that run a forward
+  simulation, differentiate a loss, and optimize physical or control parameters.
+  See the [setup and validation guide](examples/backward/).
+
+Both sets use the [shared assets](assets/sim_data/). Inputs specific to one
+scene live with that example. Generated data goes to
+`output/examples/forward/` or `output/examples/backward/`.
 
 ## Featured robotics example
 
-[`52_robot_hand_grasp_apple`](examples/52_robot_hand_grasp_apple/) loads the
+[`52_robot_hand_grasp_apple`](examples/forward/52_robot_hand_grasp_apple/) loads the
 sample-45 URDF hand and performs a verified four-finger pick, transfer and
 release of a free ABD apple. Run its GUI or use `python main.py --headless 500`
 for the full numerical validation.
 
 ## Directional cloth example
 
-[`53_anisotropic_cloth`](examples/53_anisotropic_cloth/) compares shared stretch,
+[`53_anisotropic_cloth`](examples/forward/53_anisotropic_cloth/) compares shared stretch,
 a-stiff and b-stiff sheets under identical biaxial loading. Run its GUI or
 `python main.py --headless 120 --validate` for numerical checks. It requires
 pyuipc built with the new directional cloth API; see the example README.
@@ -54,4 +64,14 @@ Build `pyuipc` following the [Libuipc documentation](https://spirimirror.github.
 
 ```bash
 uv pip install pyuipc-<version>.whl
+```
+
+### Differentiable examples
+
+Install a build of `pyuipc` with differentiable CUDA support. In the same
+environment, install the additional dependencies and check the backend:
+
+```bash
+python -m pip install -r examples/backward/requirements.txt
+python examples/backward/0_check_libuipc/main.py
 ```

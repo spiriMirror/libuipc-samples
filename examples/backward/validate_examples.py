@@ -11,7 +11,6 @@ import sys
 import time
 
 from example_runtime import OUTPUT_ROOT, ROOT, fd_error_ratio, fd_stable_pair, reserve_run_directory
-from native_baselines import MODES
 
 CORE = [
     "0_check_libuipc/main.py",
@@ -25,7 +24,10 @@ CORE = [
 ]
 CORE_VARIANTS = {"6_diff_Qs/main.py": "two"}
 ADDITIONAL = [
-    f"{name}/main.py" for name in sorted(MODES, key=lambda name: int(name.split("_", 1)[0]))
+    f"{folder.name}/main.py"
+    for folder in sorted(
+        (path.parent for path in ROOT.glob("*/opt.json")), key=lambda p: int(p.name.split("_", 1)[0])
+    )
 ]
 
 

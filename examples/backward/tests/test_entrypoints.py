@@ -1,6 +1,7 @@
 """Portable checks for the migrated launchers and notebook entry points."""
 
 import ast
+from importlib import import_module
 import json
 from pathlib import Path
 import sys
@@ -12,9 +13,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import example_runtime
-from validate_examples import CORE
-from native_baselines import MODES
-from example_runtime import Demo, parser, prepare, fd_stable_pair
+from validate_examples import ADDITIONAL, CORE
+from example_runtime import fd_stable_pair
+
+bunny = import_module("1_diff_bunny_bump.main")
+parser, prepare = bunny.parser, bunny.prepare
 
 
 @pytest.mark.parametrize(
@@ -59,7 +62,7 @@ def test_fd_accepts_only_an_adjacent_consistent_pair():
 @pytest.mark.parametrize("wrong_gradient", [False, True])
 def test_fd_sweep_refines_truncation_error_but_rejects_wrong_derivatives(tmp_path, wrong_gradient):
     design = torch.nn.Parameter(torch.zeros(1, dtype=torch.float64))
-    demo = object.__new__(Demo)
+    demo = SimpleNamespace()
     demo.args = parser("fd test", frames=1).parse_args(["--output", str(tmp_path)])
     demo.parameter = SimpleNamespace(U=lambda: design, physical_values=lambda: 3 * design + 2)
     demo.optimizer_scale = 1.0
@@ -80,7 +83,7 @@ def test_fd_sweep_refines_truncation_error_but_rejects_wrong_derivatives(tmp_pat
 
     demo.evaluate = evaluate
     demo.restore = restore
-    probes = demo.check_fd()
+    probes = example_runtime.check_fd(demo)
     assert demo.fd_status["passed"] is not wrong_gradient
     assert demo.fd_status["physical_parameters"] == [2.0]
     torch.testing.assert_close(design, torch.zeros_like(design))
@@ -94,12 +97,11 @@ def test_fd_sweep_refines_truncation_error_but_rejects_wrong_derivatives(tmp_pat
 
 def test_invalid_wolfe_trial_recovers_with_a_bounded_gradient_step(tmp_path, monkeypatch):
     parameter = torch.nn.Parameter(torch.zeros(1, dtype=torch.float64))
-    demo = object.__new__(Demo)
+    demo = SimpleNamespace()
     demo.args = parser("test", frames=1, inner=3).parse_args(["--output", str(tmp_path)])
     demo.parameter = SimpleNamespace(U=lambda: parameter, physical_values=lambda: parameter)
     demo.module = torch.nn.Module()
     demo.module.register_parameter("design", parameter)
-    demo.optimizer_kind = "lbfgs"
     demo.optimizer_scale = 1.0
     demo.backward_evaluations = 0
     demo.trace = []
@@ -120,11 +122,11 @@ def test_invalid_wolfe_trial_recovers_with_a_bounded_gradient_step(tmp_path, mon
     demo.evaluate, demo.restore = evaluate, restore
     # This checks optimizer control flow, not native collision feasibility.
     monkeypatch.setattr(
-        example_runtime,
+        bunny,
         "DiffSimLR",
         lambda *args: SimpleNamespace(_hook=SimpleNamespace(remove=lambda: None)),
     )
-    result = demo.optimize_once()
+    result = bunny.optimize_once(demo)
     assert result["method"] == "gradient_backtracking"
     assert result["inner_iterations"] == 1
     assert len(result["rejected_trials"]) == 2
@@ -132,7 +134,7 @@ def test_invalid_wolfe_trial_recovers_with_a_bounded_gradient_step(tmp_path, mon
     assert result["after"] < result["before"]
 
 
-def test_post_step_fd_counts_the_real_update_in_epoch_budget(tmp_path):
+def test_post_step_fd_counts_the_real_update_in_epoch_budget(tmp_path, monkeypatch):
     args = parser("test", frames=1, inner=4).parse_args(
         ["--headless", "--fd-after-first-step", "--epochs", "3", "--output", str(tmp_path)]
     )
@@ -143,25 +145,54 @@ def test_post_step_fd_counts_the_real_update_in_epoch_budget(tmp_path):
     demo.evaluate = lambda: (torch.tensor(2.0), None)
     demo.optimize_once = lambda: updates.append(args.inner_iterations)
 
-    def check():
+    def check(example):
         checked.append((list(updates), args.inner_iterations))
-        demo.fd_status = dict(passed=True)
+        example.fd_status = dict(passed=True)
         return []
 
-    demo.check_fd = check
-    demo.report = lambda _: None
-    assert example_runtime.run(demo) == 0
+    monkeypatch.setattr(example_runtime, "check_fd", check)
+    probes, completed = example_runtime.check_before_optimization(demo)
+    assert probes == []
+    assert completed == 1
     assert checked == [([1], 4)]
-    assert updates == [1, 4, 4]
+    assert updates == [1] and args.inner_iterations == 4
 
 
-@pytest.mark.parametrize("relative", CORE)
-def test_core_entrypoint_is_valid_python(relative):
+@pytest.mark.parametrize("relative", CORE + ADDITIONAL)
+def test_sample_shows_the_differentiable_pipeline(relative):
     source = ROOT / relative
-    ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    calls = [node.func for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    names = {call.id for call in calls if isinstance(call, ast.Name)}
+    methods = {call.attr for call in calls if isinstance(call, ast.Attribute)}
+    functions = {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+    bindings = {
+        node.args[0].value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "create"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+        and node.args[0].value.startswith("diff/")
+    }
+    assert {"DiffSimParameter", "World", "DiffSimModule", "model"} <= names
+    assert {"select", "objective"} <= functions
+    assert {"init", "backward"} <= methods
+    assert bindings, "The physical binding must be visible in the sample"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.module == "example_runtime":
+                assert {alias.name for alias in node.names} <= {
+                    "RejectedTrial", "check_before_optimization",
+                }
+            assert node.module != "native_baselines"
+    if not relative.startswith("0_check_libuipc/"):
+        assert {"zero_grad", "step"} <= methods
 
 
-@pytest.mark.parametrize("case", sorted(MODES))
+@pytest.mark.parametrize("case", [Path(relative).parent.name for relative in ADDITIONAL])
 def test_native_baseline_notebook_calls_its_own_entrypoint(case):
     folder = ROOT / case
     ast.parse((folder / "main.py").read_text(encoding="utf-8"))

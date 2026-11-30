@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 import json
+from importlib import import_module
 import numpy as np
 import pytest
 import torch
@@ -10,7 +11,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from native_mesh import read_mesh, transformed, boundary_conditions, expression, embed_points
-from example_runtime import affine_points
+affine_points = import_module("6_diff_Qs.main").affine_points
 
 CASES = sorted(ROOT.glob("*/opt.json"))
 

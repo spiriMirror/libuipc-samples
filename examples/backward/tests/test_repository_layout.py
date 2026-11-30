@@ -1,6 +1,7 @@
 """Check the numbered sample layout, assets, and relocated entry points."""
 
 import json
+from importlib import import_module
 from pathlib import Path
 import runpy
 import subprocess
@@ -47,10 +48,9 @@ def test_forward_examples_resolve_original_assets_from_another_directory(tmp_pat
 
 
 def test_backward_examples_use_separate_assets(tmp_path, monkeypatch):
-    from example_runtime import parser
-
     monkeypatch.chdir(tmp_path)
-    assets = parser("Asset path check", frames=1).parse_args([]).assets
+    bunny = import_module("1_diff_bunny_bump.main")
+    assets = bunny.parser("Asset path check", frames=1).parse_args([]).assets
     assert assets == ROOT / "assets"
     for relative in (
         "sim_data/tetmesh/bunny0.msh",

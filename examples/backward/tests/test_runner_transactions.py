@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from importlib import import_module
 import sys
 from types import SimpleNamespace
 
@@ -11,6 +12,8 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import example_runtime as rt
 import validate_examples as validation
+
+bunny = import_module("1_diff_bunny_bump.main")
 
 
 def test_two_launches_cannot_share_an_unwritten_checkpoint_directory(tmp_path):
@@ -28,27 +31,27 @@ def test_two_launches_cannot_share_an_unwritten_checkpoint_directory(tmp_path):
 def test_failed_checkpoint_restore_does_not_publish_design():
     design = torch.nn.Parameter(torch.tensor([2.0]))
     applied = []
-    demo = object.__new__(rt.Demo)
+    demo = SimpleNamespace()
     demo.parameter = SimpleNamespace(U=lambda: design, sync=lambda: applied.append(design.item()))
     demo.world = SimpleNamespace(recover=lambda frame: False, frame=lambda: 0, retrieve=lambda: None)
     demo.design_check = None
     with pytest.raises(RuntimeError, match="frame.zero|frame 0"):
-        demo.restore(torch.tensor([5.0]))
+        bunny.restore(demo, torch.tensor([5.0]))
     assert design.item() == 2.0 and not applied
     with pytest.raises(RuntimeError, match="frame.zero|frame 0"):
-        demo.reset()
+        bunny.reset(demo)
     assert not applied
 
 
 def test_unexpected_wolfe_trial_error_restores_design_and_scene(monkeypatch):
     design = torch.nn.Parameter(torch.tensor([0.0], dtype=torch.float64))
     state = {"native": 0.0, "scene": 0.0}
-    demo = object.__new__(rt.Demo)
+    demo = SimpleNamespace()
     demo.parameter = SimpleNamespace(U=lambda: design, physical_values=lambda: design)
-    demo.args = rt.parser("test", frames=1, inner=3).parse_args([])
+    demo.args = bunny.parser("test", frames=1, inner=3).parse_args([])
     demo.module = torch.nn.Module()
     demo.module.register_parameter("u", design)
-    demo.optimizer_kind, demo.optimizer_scale = "lbfgs", 1.0
+    demo.optimizer_scale = 1.0
     demo.trace, demo.backward_evaluations = [], 0
     demo.design_projector = None
     demo.world = SimpleNamespace(is_valid=lambda: True,
@@ -67,18 +70,18 @@ def test_unexpected_wolfe_trial_error_restores_design_and_scene(monkeypatch):
             return (design - 2).square().sum(), design.detach().clone()
 
     demo.restore, demo.evaluate = restore, evaluate
-    monkeypatch.setattr(rt, "DiffSimLR", lambda *a: SimpleNamespace(_hook=SimpleNamespace(remove=lambda: None)))
+    monkeypatch.setattr(bunny, "DiffSimLR", lambda *a: SimpleNamespace(_hook=SimpleNamespace(remove=lambda: None)))
     with pytest.raises(IndexError, match="Observation index"):
-        demo.optimize_once()
+        bunny.optimize_once(demo)
     assert design.item() == state["native"] == state["scene"] == 0.0
     assert not demo.trace
 
 
 def test_fd_relative_only_tolerance_handles_exact_stationary_derivative(tmp_path):
     design = torch.nn.Parameter(torch.tensor([0.], dtype=torch.float64))
-    demo = object.__new__(rt.Demo)
+    demo = SimpleNamespace()
     demo.parameter = SimpleNamespace(U=lambda: design, physical_values=lambda: design)
-    demo.args = rt.parser("test", frames=1).parse_args(["--output", str(tmp_path), "--fd-atol", "0"])
+    demo.args = bunny.parser("test", frames=1).parse_args(["--output", str(tmp_path), "--fd-atol", "0"])
     demo.backward_evaluations, demo.optimizer_scale = 0, 1.0
 
     def restore(u):
@@ -90,7 +93,7 @@ def test_fd_relative_only_tolerance_handles_exact_stationary_derivative(tmp_path
             return (design * 0).sum(), design
 
     demo.restore, demo.evaluate = restore, evaluate
-    rows = demo.check_fd()
+    rows = rt.check_fd(demo)
     assert demo.fd_status["passed"] and len(rows) == 2
     assert all(r["fd"] == 0 and r["tolerance"] == 0 for r in rows)
 

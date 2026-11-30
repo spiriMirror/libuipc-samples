@@ -1,20 +1,25 @@
 # Working on differentiable samples
 
 This directory owns the numbered differentiable examples, their inputs, and
-the shared optimization runner. The native adjoint lives in Libuipc's CUDA
+optional validation tools. The native adjoint lives in Libuipc's CUDA
 backend. When comparing revisions, record both repository commits and the
 Python interpreter that loaded `uipc`. Start with the [setup guide](README.md).
 
 Keep the original differentiable meshes under this directory. Do not
 substitute a forward asset or merge case-local meshes, even when names match.
+Keep scene setup, parameter binding, DoF selection, the objective, and the
+PyTorch step in each example's `main.py`.
+Keep the `diff/*` attribute writes and index arrays beside the objects they
+control. Do not delegate world initialization, the loss, the optimizer, or
+the viewer workflow to a common example runner.
 
 ## Find the owner of a change
 
 | Question | Where to look |
 | --- | --- |
 | Which case, parameters, frames and objective? | [Numbered case catalog](README.md). Each case starts with `main.py`. Case 6 selects its scene with `--variant`. |
-| Which input file or model drives a port in cases 8–19? | [Additional case notes](ADDITIONAL_EXAMPLES.md), the case's `opt.json` and referenced state files. [native_baselines.py](native_baselines.py) binds parameters and evaluates objectives; [native_mesh.py](native_mesh.py) handles meshes, regions and embedded points. |
-| What happens during a rollout, optimization step, preview or gradient check? | [Frontend guide](DIFFERENTIABLE_FRONTEND.md) and [example_runtime.py](example_runtime.py). Follow `Demo.evaluate`, `Demo.check_fd`, `Demo.optimize_once`, then `run` or `show`. The optional negative-gradient line search lives in [pure_gradient_descent.py](pure_gradient_descent.py). |
+| Which input file or model drives a port in cases 8–19? | The case's `main.py`, its `opt.json` and the referenced state files. See the [additional case notes](ADDITIONAL_EXAMPLES.md). [native_mesh.py](native_mesh.py) reads mesh data, regions, and embedded points. |
+| What happens during a rollout, optimization step, preview or gradient check? | Read `select`, `objective`, `optimize_once`, and the viewer callbacks in the case. [example_runtime.py](example_runtime.py) runs optional finite-difference checks, and [pure_gradient_descent.py](pure_gradient_descent.py) supplies the explicitly selected gradient-descent alternative. |
 | Where are supported bindings documented? | In the Libuipc [binding reference](https://github.com/spiriMirror/libuipc/blob/dtest/docs/specification/differentiable_parameters.md). |
 
 ## Verify the change
@@ -45,3 +50,6 @@ directory; use a new or empty directory with `--output`.
 
 Use a fresh run when reporting results for the current backend or a changed
 objective. Historical migration records remain in the source repository.
+For a sample-only reorganization, compare the old and new entry points with
+the same backend, inputs, frame horizon, and optimizer budget. Compare losses,
+design variables, applied parameters, and observed DoFs.

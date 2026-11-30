@@ -1,9 +1,8 @@
 # Running and reading a differentiable example
 
-Each optimization example defines which physical inputs may change, which
-simulated values to observe, and how to score those values.
-The shared Python runner evaluates that objective in a CUDA world and chooses
-a new design. Case 1 is a small example you can run from the repository root.
+Each `main.py` sets up the CUDA world and shows what changes, which
+values the loss observes, and how PyTorch updates the design.
+Case 1 is a small example you can run from the repository root.
 
 ```shell
 python examples/backward/1_diff_bunny_bump/main.py --headless --fd --epochs 1
@@ -34,16 +33,37 @@ friction to `(sin(u) + 1) / 2`. See the
 [case 3 parameter map](3_diff_bunny_ground_friction/main.py), and
 [library tutorial for writing your own module](https://github.com/spiriMirror/libuipc/blob/dtest/docs/tutorial/differentiable_simulation.md).
 
-When working directly with an initialized example's `Demo`, compute the
-gradient before running another rollout or updating the parameters in that
-world. One world holds one native trajectory for backward.
+Before calling `world.init(scene)`, write the initial design under
+`torch.no_grad()` and call `parameters.sync()`. The world uses the
+resulting physical values to initialize the bound attributes. After
+initialization, `model()` returns the coordinates selected by `select`.
+The example's PyTorch closure evaluates the loss and calls `loss.backward()`
+before running another trajectory or changing the design.
 
 ```python
-import torch
+with torch.no_grad():
+    parameters.U().copy_(initial_design)
+    parameters.sync()
+world.init(scene)
 
-loss, observed = demo.evaluate(grad=True)
-(design_gradient,) = torch.autograd.grad(loss, demo.parameter.U())
+model = DiffSimModule(world, end_frame=frames, parm=parameters, dof_select=select)
+optimizer = torch.optim.LBFGS(model.parameters())
+feasibility = DiffSimLR(model, optimizer)
+
+def closure():
+    optimizer.zero_grad()
+    observed = model()
+    loss = loss_from_observations(observed)
+    loss.backward()
+    return loss
+
+optimizer.step(closure)
 ```
+
+The samples keep this evaluation and step in `main.py`. The same locally
+defined step is used by the viewer and the headless loop. The finite-difference
+tool calls the example's own objective on perturbed designs; it does not
+construct a separate scene or replace the optimizer.
 
 ## Viewer and headless controls
 
@@ -60,7 +80,7 @@ world remains valid. A completed update displays the accepted terminal state.
 
 The viewer's **Parameters** field shows mapped physical values. A red target
 marker visualizes the example's `targets` array. The scalar objective and its
-observation frames are defined by the example's `loss` and `select` functions.
+observation frames are defined by the example's `objective` and `select` functions.
 For example, the three-cube variant tracks centers every ten frames while its
 two-cube counterpart scores only the terminal frame. Both viewers display one
 frame at a time. See [case 6](6_diff_Qs/main.py).
@@ -72,8 +92,8 @@ uses gradients and estimates curvature. With `--optimizer pure_gradient_descent`
 each accepted update follows the negative gradient in design space and up to
 `--inner-iterations` step lengths are tested. Each trial can require a full
 forward trajectory. The physical Newton solve occurs inside each simulated
-frame for either optimizer. See [the shared runner](example_runtime.py) and
-[gradient descent implementation](pure_gradient_descent.py).
+frame for either optimizer. See the case's `optimize_once` function or the
+[optional gradient descent implementation](pure_gradient_descent.py).
 
 ## Checking gradients and reading results
 

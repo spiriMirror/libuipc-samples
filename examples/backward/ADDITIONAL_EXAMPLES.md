@@ -2,14 +2,17 @@
 
 Every case below has a standalone `main.py` and a native `optimize.ipynb`.
 They use the source meshes, selections, boundary conditions, parameter
-intent and objective data. No DiffIPC executable is called.
+intent and objective data. The FEM setup, binding, loss, and optimization
+are spelled out in the case's entry point. Common input code reads the
+Gmsh meshes, boundary selections, and marker locations. No DiffIPC
+executable is called.
 
 | Folder | Native optimized input | Objective |
 |---|---|---|
 | 8_bunnies | First moving bunny's initial xyz velocity | Second bunny's terminal volume-weighted center |
 | 9_beam | Free boundary rest/initial xyz positions | Stress norm, volume constraint and boundary smoothing |
 | 10_hook | Free boundary rest/initial xy positions | Stress norm, area constraint and boundary smoothing |
-| 11_puzzle_piece | Puzzle's initial xy velocity | Center trajectory from the supplied target setup |
+| 11_puzzle_piece | Puzzle's initial xy velocity | Surface trajectory from the supplied target setup |
 | 12_tentacles | First tentacle's initial xyz velocity | Center trajectories from the supplied target setup |
 | 13_sine_bar | Per-triangle Lamé field | Upper/lower boundary agreement with the authored sine functions |
 | 14_material_bridge | Per-triangle Lamé field | Deformation field of the authored reference material |

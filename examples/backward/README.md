@@ -25,6 +25,19 @@ script path works from any working directory.
 The differentiable samples load meshes from `assets/` in this directory or
 from their individual case folders, preserving the original inputs.
 
+Start in a case's `main.py`. It constructs the scene, binds the design
+variables, initializes the world, selects the observed DoFs, and uses
+`DiffSimModule` to evaluate the loss. Each optimization case also defines its
+PyTorch closure, `optimizer.step`, and viewer callbacks in that file. The
+batch runner and optional finite-difference checks are separate from scene
+construction and optimization.
+
+The `diff/*` attributes in each entry point link an object's physical
+properties to indices in the physical parameter vector `P`. For example,
+`diff/mu=0` uses `P[0]` as a membrane's shear coefficient. A `-1` entry
+keeps the original value. The trainable variables are `U`; the optional
+`u2p` map produces `P`.
+
 | Entry point | Optimized input | Objective and default horizon |
 |---|---|---|
 | `0_check_libuipc/main.py` | Initial velocity self-test | Two-frame exact free-particle check |
@@ -39,7 +52,7 @@ from their individual case folders, preserving the original inputs.
 | `8_bunnies/main.py` | Moving bunny's initial xyz velocity | Second bunny's terminal center, 40 frames |
 | `9_beam/main.py` | Free boundary rest/initial xyz positions | Stress, volume and boundary smoothing, 8 relaxation steps |
 | `10_hook/main.py` | Free boundary rest/initial xy positions | Stress, area and boundary smoothing, 8 relaxation steps |
-| `11_puzzle_piece/main.py` | Initial xy velocity | Reference center trajectory, 30 frames |
+| `11_puzzle_piece/main.py` | Initial xy velocity | Reference surface trajectory, 30 frames |
 | `12_tentacles/main.py` | First tentacle's initial xyz velocity | Reference center trajectories, 100 frames |
 | `13_sine_bar/main.py` | Per-triangle Lamé coefficients | Prescribed sinusoidal boundary deformation, 8 relaxation steps |
 | `14_material_bridge/main.py` | Per-triangle Lamé coefficients | Reference deformation field, 8 relaxation steps |

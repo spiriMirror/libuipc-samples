@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-from importlib import import_module
 import sys
 from types import SimpleNamespace
 
@@ -13,7 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import example_runtime as rt
 import validate_examples as validation
 
-bunny = import_module("1_diff_bunny_bump.main")
+from _sample_test_support import arguments, case_callback
+
+BUNNY = "1_diff_bunny_bump/main.py"
 
 
 def test_two_launches_cannot_share_an_unwritten_checkpoint_directory(tmp_path):
@@ -31,57 +32,50 @@ def test_two_launches_cannot_share_an_unwritten_checkpoint_directory(tmp_path):
 def test_failed_checkpoint_restore_does_not_publish_design():
     design = torch.nn.Parameter(torch.tensor([2.0]))
     applied = []
-    demo = SimpleNamespace()
-    demo.parameter = SimpleNamespace(U=lambda: design, sync=lambda: applied.append(design.item()))
-    demo.world = SimpleNamespace(recover=lambda frame: False, frame=lambda: 0, retrieve=lambda: None)
-    demo.design_check = None
+    restore = case_callback(
+        BUNNY, "restore",
+        parameters=SimpleNamespace(U=lambda: design, sync=lambda: applied.append(design.item())),
+        world=SimpleNamespace(recover=lambda frame: False, frame=lambda: 0),
+    )
     with pytest.raises(RuntimeError, match="frame.zero|frame 0"):
-        bunny.restore(demo, torch.tensor([5.0]))
+        restore(torch.tensor([5.0]))
     assert design.item() == 2.0 and not applied
-    with pytest.raises(RuntimeError, match="frame.zero|frame 0"):
-        bunny.reset(demo)
-    assert not applied
 
 
-def test_unexpected_wolfe_trial_error_restores_design_and_scene(monkeypatch):
+def test_unexpected_wolfe_trial_error_restores_design_and_scene():
     design = torch.nn.Parameter(torch.tensor([0.0], dtype=torch.float64))
     state = {"native": 0.0, "scene": 0.0}
-    demo = SimpleNamespace()
-    demo.parameter = SimpleNamespace(U=lambda: design, physical_values=lambda: design)
-    demo.args = bunny.parser("test", frames=1, inner=3).parse_args([])
-    demo.module = torch.nn.Module()
-    demo.module.register_parameter("u", design)
-    demo.optimizer_scale = 1.0
-    demo.trace, demo.backward_evaluations = [], 0
-    demo.design_projector = None
-    demo.world = SimpleNamespace(is_valid=lambda: True,
-                                 retrieve=lambda: state.update(scene=state["native"]))
+    model = torch.nn.Module()
+    model.register_parameter("u", design)
 
     def restore(u):
         with torch.no_grad():
             design.copy_(u)
         state["native"] = design.item()
 
-    def evaluate(grad=False):
+    def objective():
         state["native"] = design.item()
         if design.item() > 0:
             raise IndexError("Observation index is incorrect")
-        with torch.set_grad_enabled(grad):
-            return (design - 2).square().sum(), design.detach().clone()
+        return (design - 2).square().sum(), design.detach().clone()
 
-    demo.restore, demo.evaluate = restore, evaluate
-    monkeypatch.setattr(bunny, "DiffSimLR", lambda *a: SimpleNamespace(_hook=SimpleNamespace(remove=lambda: None)))
+    step = case_callback(
+        BUNNY, "optimize_once",
+        parameters=SimpleNamespace(U=lambda: design), model=model, args=SimpleNamespace(inner_iterations=3),
+        world=SimpleNamespace(is_valid=lambda: True, retrieve=lambda: state.update(scene=state["native"])),
+        restore=restore, objective=objective,
+        DiffSimLR=lambda *a: SimpleNamespace(_hook=SimpleNamespace(remove=lambda: None)),
+    )
     with pytest.raises(IndexError, match="Observation index"):
-        bunny.optimize_once(demo)
+        step()
     assert design.item() == state["native"] == state["scene"] == 0.0
-    assert not demo.trace
 
 
 def test_fd_relative_only_tolerance_handles_exact_stationary_derivative(tmp_path):
     design = torch.nn.Parameter(torch.tensor([0.], dtype=torch.float64))
     demo = SimpleNamespace()
     demo.parameter = SimpleNamespace(U=lambda: design, physical_values=lambda: design)
-    demo.args = bunny.parser("test", frames=1).parse_args(["--output", str(tmp_path), "--fd-atol", "0"])
+    demo.args = arguments(tmp_path, "--fd-atol", "0")
     demo.backward_evaluations, demo.optimizer_scale = 0, 1.0
 
     def restore(u):
@@ -114,6 +108,7 @@ def test_successful_child_without_requested_evidence_fails_validation(tmp_path, 
                 f"(target/'results.json').write_text({contents!r})\n")
     child.write_text(body)
     monkeypatch.setattr(validation, "ROOT", tmp_path)
+    monkeypatch.setattr(validation, "VALIDATE_CASE", child)
     monkeypatch.setattr(validation, "CORE", ["test_case/main.py"])
     run = tmp_path / "run"
     monkeypatch.setattr(sys, "argv", ["validate_examples", "--suite", "core", "--fd", "--output", str(run)])

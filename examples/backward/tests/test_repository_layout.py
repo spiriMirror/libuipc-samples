@@ -50,7 +50,7 @@ def test_forward_examples_resolve_original_assets_from_another_directory(tmp_pat
 def test_backward_examples_use_separate_assets(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     bunny = import_module("1_diff_bunny_bump.main")
-    assets = bunny.parser("Asset path check", frames=1).parse_args([]).assets
+    assets = bunny.ASSETS
     assert assets == ROOT / "assets"
     for relative in (
         "sim_data/tetmesh/bunny0.msh",
@@ -67,7 +67,7 @@ def test_backward_examples_use_separate_assets(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("relative", ADDITIONAL)
-def test_notebook_setup_resolves_launcher_and_output(monkeypatch, relative):
+def test_notebook_setup_resolves_the_sample_launcher(monkeypatch, relative):
     case = (ROOT / relative).parent
     notebook = json.loads((case / "optimize.ipynb").read_text(encoding="utf-8"))
     setup = next(cell for cell in notebook["cells"] if cell["cell_type"] == "code")
@@ -77,9 +77,7 @@ def test_notebook_setup_resolves_launcher_and_output(monkeypatch, relative):
         exec(compile("".join(setup["source"]), str(case / "optimize.ipynb"), "exec"),
              namespace)
         assert Path(namespace["command"][1]) == case / "main.py"
-        assert namespace["run_dir"].parent == (
-            SAMPLES_ROOT / "output" / "examples" / "backward" / case.name
-        )
+        assert namespace["command"][2:] == ["--headless"]
 
 
 @pytest.mark.parametrize("relative", ADDITIONAL)

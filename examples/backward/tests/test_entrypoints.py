@@ -1,7 +1,6 @@
 """Portable checks for the migrated launchers and notebook entry points."""
 
 import ast
-from importlib import import_module
 import json
 from pathlib import Path
 import sys
@@ -15,33 +14,32 @@ sys.path.insert(0, str(ROOT))
 import example_runtime
 from validate_examples import ADDITIONAL, CORE
 from example_runtime import fd_stable_pair
-
-bunny = import_module("1_diff_bunny_bump.main")
-parser, prepare = bunny.parser, bunny.prepare
+from validate_case import main as validate_one
+from _sample_test_support import arguments, case_callback
 
 
 @pytest.mark.parametrize(
     "options",
     [
         ["--dt", "inf"],
-        ["--newton-tol", "nan"],
-        ["--lr", "0"],
+        ["--frames", "0"],
+        ["--inner-iterations", "0"],
         ["--fd-steps", "nan"],
         ["--fd-atol", "0", "--fd-rtol", "0"],
         ["--fd-rtol", "-1"],
         ["--fd-max-probes", "1"],
         ["--optimizer", "pure_gradient_descent", "--search-radius", "0"],
-        ["--adjoint-tol", "0"],
-        ["--adjoint-tol", "1"],
-        ["--fd-after-first-step"],
-        ["--headless", "--fd-after-first-step", "--epochs", "0"],
+        ["--gpu", "-1"],
+        ["--fd-directions", "0"],
+        ["--gui-smoke", "--fd-after-first-step"],
+        ["--fd-after-first-step", "--epochs", "0"],
     ],
 )
 def test_invalid_numerical_controls_do_not_create_output(tmp_path, options):
     output = tmp_path / "new-run"
-    args = parser("test", frames=2).parse_args(options + ["--output", str(output)])
-    with pytest.raises(ValueError):
-        prepare(args, "test")
+    with pytest.raises(SystemExit) as error:
+        validate_one([str(ROOT / CORE[1]), "--output", str(output), *options])
+    assert error.value.code == 2
     assert not output.exists()
 
 
@@ -63,7 +61,7 @@ def test_fd_accepts_only_an_adjacent_consistent_pair():
 def test_fd_sweep_refines_truncation_error_but_rejects_wrong_derivatives(tmp_path, wrong_gradient):
     design = torch.nn.Parameter(torch.zeros(1, dtype=torch.float64))
     demo = SimpleNamespace()
-    demo.args = parser("fd test", frames=1).parse_args(["--output", str(tmp_path)])
+    demo.args = arguments(tmp_path)
     demo.parameter = SimpleNamespace(U=lambda: design, physical_values=lambda: 3 * design + 2)
     demo.optimizer_scale = 1.0
     demo.backward_evaluations = 0
@@ -95,50 +93,38 @@ def test_fd_sweep_refines_truncation_error_but_rejects_wrong_derivatives(tmp_pat
         assert sum(row["used_for_validation"] for row in probes) == 2
 
 
-def test_invalid_wolfe_trial_recovers_with_a_bounded_gradient_step(tmp_path, monkeypatch):
+def test_invalid_wolfe_trial_recovers_with_a_bounded_gradient_step():
     parameter = torch.nn.Parameter(torch.zeros(1, dtype=torch.float64))
-    demo = SimpleNamespace()
-    demo.args = parser("test", frames=1, inner=3).parse_args(["--output", str(tmp_path)])
-    demo.parameter = SimpleNamespace(U=lambda: parameter, physical_values=lambda: parameter)
-    demo.module = torch.nn.Module()
-    demo.module.register_parameter("design", parameter)
-    demo.optimizer_scale = 1.0
-    demo.backward_evaluations = 0
-    demo.trace = []
-    demo.design_projector = None
-    demo.world = SimpleNamespace(retrieve=lambda: None)
+    model = torch.nn.Module()
+    model.register_parameter("design", parameter)
+    rejected = []
 
-    def evaluate(grad=False):
+    def objective():
         if parameter.detach().item() > 0.4:
+            rejected.append(parameter.item())
             raise ValueError("Trial leaves the simulation domain")
-        with torch.set_grad_enabled(grad):
-            value = (parameter - 2).square().sum()
-        return value, parameter.detach().clone()
+        return (parameter - 2).square().sum(), parameter.detach()
 
     def restore(value):
         with torch.no_grad():
             parameter.copy_(value)
 
-    demo.evaluate, demo.restore = evaluate, restore
-    # This checks optimizer control flow, not native collision feasibility.
-    monkeypatch.setattr(
-        bunny,
-        "DiffSimLR",
-        lambda *args: SimpleNamespace(_hook=SimpleNamespace(remove=lambda: None)),
+    step = case_callback(
+        "9_beam/main.py", "optimize_once",
+        model=model, parameters=SimpleNamespace(U=lambda: parameter),
+        args=SimpleNamespace(inner_iterations=3), loss_scale=1.0,
+        world=SimpleNamespace(retrieve=lambda: None, is_valid=lambda: True),
+        objective=objective, restore=restore,
+        DiffSimLR=lambda *args: SimpleNamespace(_hook=SimpleNamespace(remove=lambda: None)),
     )
-    result = bunny.optimize_once(demo)
-    assert result["method"] == "gradient_backtracking"
-    assert result["inner_iterations"] == 1
-    assert len(result["rejected_trials"]) == 2
+    loss = step()
+    assert len(rejected) == 2
     assert parameter.item() == 0.25
-    assert result["after"] < result["before"]
+    assert loss < 4.0
 
 
 def test_post_step_fd_counts_the_real_update_in_epoch_budget(tmp_path, monkeypatch):
-    args = parser("test", frames=1, inner=4).parse_args(
-        ["--headless", "--fd-after-first-step", "--epochs", "3", "--output", str(tmp_path)]
-    )
-    args = prepare(args, "test")
+    args = arguments(tmp_path, "--fd-after-first-step", "--epochs", "3", "--inner-iterations", "4")
     updates = []
     checked = []
     demo = SimpleNamespace(args=args, initial_objective=None)
@@ -184,10 +170,11 @@ def test_sample_shows_the_differentiable_pipeline(relative):
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             if node.module == "example_runtime":
-                assert {alias.name for alias in node.names} <= {
-                    "RejectedTrial", "check_before_optimization",
-                }
-            assert node.module != "native_baselines"
+                assert {alias.name for alias in node.names} == {"RejectedTrial"}
+            assert node.module not in {"native_baselines", "validate_case", "validate_examples"}
+    assert not any(isinstance(node, ast.Constant) and node.value in (
+        "--fd", "--gui-smoke", "results.json",
+    ) for node in ast.walk(tree))
     if not relative.startswith("0_check_libuipc/"):
         assert {"zero_grad", "step"} <= methods
 

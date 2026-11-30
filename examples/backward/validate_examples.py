@@ -11,6 +11,9 @@ import sys
 import time
 
 from example_runtime import OUTPUT_ROOT, ROOT, fd_error_ratio, fd_stable_pair, reserve_run_directory
+from validate_case import check_options, validation_options
+
+VALIDATE_CASE = ROOT / "validate_case.py"
 
 CORE = [
     "0_check_libuipc/main.py",
@@ -118,20 +121,11 @@ def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument("--suite", choices=["core", "baselines", "layouts", "all"], default="all")
     parser.add_argument("--case", action="append", help="Include paths containing this substring")
-    parser.add_argument("--fd", action="store_true")
-    parser.add_argument("--epochs", type=int, default=1)
-    parser.add_argument("--inner-iterations", type=int, default=1)
-    parser.add_argument(
-        "--frames", type=int, help="Override the horizon for an explicitly shorter smoke check"
-    )
-    parser.add_argument(
-        "--gui-smoke",
-        action="store_true",
-        help="Exercise the shared GUI callbacks and render a screenshot",
-    )
+    validation_options(parser)
     parser.add_argument("--timeout", type=float, default=600)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    check_options(args, parser)
     paths = []
     if args.suite in ("core", "all"):
         for path in CORE:
@@ -164,11 +158,11 @@ def main():
         )
         entry = ROOT / "7_diff_abd_transform/main.py" if layout else path
         directory = run / name
-        mode = "--gui-smoke" if args.gui_smoke and name != "0_check_libuipc" else "--headless"
+        gui_smoke = args.gui_smoke and name != "0_check_libuipc"
         command = [
             sys.executable,
+            str(VALIDATE_CASE),
             str(entry),
-            mode,
             "--epochs",
             str(args.epochs),
             "--inner-iterations",
@@ -176,8 +170,14 @@ def main():
             "--output",
             str(directory),
         ]
-        if args.frames is not None:
-            command.extend(["--frames", str(args.frames)])
+        for key in ("frames", "gpu", "dt", "fd_atol", "fd_rtol", "fd_max_probes",
+                    "fd_directions", "optimizer", "search_radius"):
+            if (value := getattr(args, key)) is not None:
+                command.extend(("--" + key.replace("_", "-"), str(value)))
+        if args.fd_steps is not None:
+            command.extend(("--fd-steps", *map(str, args.fd_steps)))
+        if gui_smoke:
+            command.append("--gui-smoke")
         if variant:
             command.extend(["--variant", variant])
         if layout:
@@ -221,7 +221,7 @@ def main():
             seconds=time.perf_counter() - start,
             fd_requested="--fd" in command,
             frames_override=args.frames,
-            gui_smoke=mode == "--gui-smoke",
+            gui_smoke=gui_smoke,
         )
         result = directory / "results.json"
         try:

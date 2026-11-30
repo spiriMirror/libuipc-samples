@@ -30,7 +30,7 @@ the [setup guide](README.md), then run from the repository root:
 
 ```shell
 python examples/backward/16_static_microstructure/main.py --headless --epochs 3
-python examples/backward/13_sine_bar/main.py --headless --fd --epochs 2
+python examples/backward/13_sine_bar/main.py --headless --epochs 2
 python examples/backward/validate_examples.py --suite baselines --fd --timeout 1800
 ```
 
@@ -43,8 +43,7 @@ mesh, velocity and target coefficient unchanged. Use `--dt 0.05` to reproduce
 the source stepping choice. Other dynamic ports retain the source dt.
 Static inputs use eight velocity-free predictor steps, with dt chosen from
 mesh size and elastic wave speed. This is a native relaxation procedure,
-not a mass-free static solve. Results report the last-frame relative motion
-and minimum element Jacobian. Increase the horizon and check stabilization
+not a mass-free static solve. Increase the horizon and check stabilization
 when evaluating a different design.
 
 Parameter maps enforce positive material coefficients and the source log

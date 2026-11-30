@@ -7,15 +7,13 @@ Use the same interpreter for these commands from the repository root:
 ```sh
 python -m pip install -r examples/backward/requirements.txt
 python examples/backward/0_check_libuipc/main.py
-python examples/backward/1_diff_bunny_bump/main.py --headless --fd --epochs 1
+python examples/backward/1_diff_bunny_bump/main.py --headless --epochs 1
 ```
 
 The first sample runs a two-frame CUDA simulation and checks its exact
-initial-velocity derivative. The second checks the optimization objective
-against finite differences and takes one optimizer step. Omit `--headless`
-to use the viewer. Runs write to new directories under
-`output/examples/backward/` by default. Use `--output PATH` for another
-new or empty directory and `--gpu N` to select a device.
+initial-velocity derivative. The second takes one optimizer step and prints
+the loss. Omit `--headless` to use the viewer. Use `--gpu N` to select a
+device. Demo checkpoints go to new folders under `output/examples/backward/`.
 
 ## Sample catalog
 
@@ -74,8 +72,8 @@ actual body DoF offsets.
 For layout optimization, `--layout cube` selects the bundled default.
 `--mesh-dir PATH` selects a custom OBJ folder. `--reference-object NAME`
 sets the reference footprint. Otherwise `block1` is preferred, followed by
-the lowest object with the largest footprint. The chosen object is reported
-explicitly. This example optimizes initial placement, not individual mesh
+the lowest object with the largest footprint. This example optimizes initial
+placement, not individual mesh
 vertices or an image-generation model.
 
 Use `--frames` for an explicitly shorter smoke check, not to claim a full
@@ -90,9 +88,13 @@ The models, source inputs and interpretation of examples 8–19 are documented
 
 ```sh
 python -m pytest -q examples/backward/tests
-python examples/backward/validate_examples.py --suite core --fd --timeout 1800
-python examples/backward/validate_examples.py --suite baselines --fd --timeout 1800
+python examples/backward/validate_examples.py --suite all --timeout 1800
+python examples/backward/validate_examples.py --suite core --case 1_diff_bunny_bump --fd
 ```
+
+The validation tool calls the functions defined by each sample and writes
+the results to JSON. Its `--output PATH` option accepts a new or empty
+directory. Finite differences and result reporting are not part of the demo.
 
 The [frontend guide](DIFFERENTIABLE_FRONTEND.md) explains the parameter map,
 loss, viewer controls, optimizers, and result fields. The sample inputs

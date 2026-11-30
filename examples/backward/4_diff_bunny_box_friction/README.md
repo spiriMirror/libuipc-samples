@@ -7,10 +7,7 @@ differentiable CUDA backend:
 
 ```shell
 python main.py
-python main.py --headless --fd --epochs 3
+python main.py --headless --epochs 3
 ```
 
 See the [differentiable sample guide](../README.md).
-Results use a new directory under the repository's `output/examples/backward/` by default.
-Pass `--output` to choose another new directory. Forward frames and optimizer
-iterations are separate controls (`--frames` and `--inner-iterations`).

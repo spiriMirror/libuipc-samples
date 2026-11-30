@@ -11,17 +11,16 @@ differentiable CUDA backend:
 
 ```shell
 python main.py
-python main.py --headless --fd-after-first-step --epochs 3
+python main.py --headless --epochs 3
 ```
 
 See the [differentiable sample guide](../README.md).
-Results use a new directory under the repository's `output/examples/backward/` by default.
-Pass `--output` to choose another new directory. Forward frames and optimizer
-iterations are separate controls (`--frames` and `--inner-iterations`).
 
 The footprint loss contains min/max operations. The exactly symmetric initial
 layout does not provide a reliable centered-FD point for every coordinate.
-`--fd-after-first-step` keeps that initial layout, performs one actual optimizer
-iteration, and checks the reached design before continuing. The first update
-counts toward `--epochs`; the FD location is recorded explicitly. No initial
-offset or target is substituted by hand.
+The validation tool keeps that initial layout and checks finite differences
+after one actual update:
+
+```shell
+python ../validate_examples.py --suite core --case 7_diff_abd_transform --fd
+```

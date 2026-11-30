@@ -5,12 +5,11 @@ values the loss observes, and how PyTorch updates the design.
 Case 1 is a small example you can run from the repository root.
 
 ```shell
-python examples/backward/1_diff_bunny_bump/main.py --headless --fd --epochs 1
+python examples/backward/1_diff_bunny_bump/main.py --headless --epochs 1
 ```
 
-This checks the gradient at the initial design, performs one optimizer step,
-and writes the accepted trajectory's results under the printed output path.
-Pass `--output PATH` for a new or empty directory of your choice.
+This performs one optimizer step and prints the loss. Omit `--headless`
+to interact with the same example in the viewer.
 Case 0 provides a separate two-frame installation and gradient check.
 
 ## From a design variable to a loss
@@ -75,11 +74,10 @@ world remains valid. A completed update displays the accepted terminal state.
 |---|---|
 | **Run / Stop** | Starting a preview restores frame 0 and applies the current design. The viewer advances one frame per update. Stopping pauses the preview, and the next start replays from frame 0. |
 | **Reset** | Stops playback and displays frame 0 of the current design. Accepted design updates survive Reset. |
-| **Optimize** | Stops playback, takes one outer optimizer step, records the result and displays the terminal state of the accepted design. **Run / Stop** replays its motion. |
-| `--headless --epochs N` | Measures the initial loss, runs N outer steps, evaluates the final design and writes the report. |
+| **Optimize** | Stops playback, takes one outer optimizer step, and displays the terminal state of the accepted design. **Run / Stop** replays its motion. |
+| `--headless --epochs N` | Prints the initial loss and the loss after each of N optimizer calls. |
 
-The viewer's **Parameters** field shows mapped physical values. A red target
-marker visualizes the example's `targets` array. The scalar objective and its
+Where the example has point targets, red markers show those positions. The scalar objective and its
 observation frames are defined by the example's `objective` and `select` functions.
 For example, the three-cube variant tracks centers every ten frames while its
 two-cube counterpart scores only the terminal frame. Both viewers display one
@@ -88,7 +86,8 @@ frame at a time. See [case 6](6_diff_Qs/main.py).
 `--frames` controls the simulation horizon. `--epochs` counts headless
 optimizer calls. `--inner-iterations` controls work within each call. The
 default uses the optimizer selected by the case, usually L-BFGS. L-BFGS
-uses gradients and estimates curvature. With `--optimizer pure_gradient_descent`,
+uses gradients and estimates curvature. The validation tool also accepts
+`--optimizer pure_gradient_descent`. In that mode,
 each accepted update follows the negative gradient in design space and up to
 `--inner-iterations` step lengths are tested. Each trial can require a full
 forward trajectory. The physical Newton solve occurs inside each simulated
@@ -97,17 +96,21 @@ frame for either optimizer. See the case's `optimize_once` function or the
 
 ## Checking gradients and reading results
 
+```sh
+python examples/backward/validate_examples.py --suite core --case 1_diff_bunny_bump --fd
+```
+
 `--fd` compares the derivative of the **same scalar objective with respect
 to the design** against finite differences of full forward runs. Up to eight
 design coordinates are checked individually. Larger designs use directional
 derivatives. Each five-point probe uses four perturbed evaluations. The
 runner seeks agreement across two adjacent tested step sizes, restores the
 checked design, and reports an unresolved check as a failure. In headless
-mode, `--fd-after-first-step` takes one update with one inner iteration before
+mode, the one-case validation tool's `--fd-after-first-step` option takes one update before
 checking the gradient. That update counts toward the requested `--epochs`,
 which must be at least one.
 
-The following fields in `results.json` describe one run.
+The validation tool writes the following fields to `results.json`.
 
 For the isolated suite, `summary.json` retains each child's exit status.
 Missing or invalid result files, or missing requested FD or GUI evidence, mark
@@ -115,19 +118,12 @@ the suite failed and add a `validation_error` to the affected row.
 
 | Fields | What they tell you |
 |---|---|
-| `configuration`, `metadata` | Actual controls and case-specific definitions such as target, chosen axes and sampling frames. |
+| `configuration`, `metadata` | Optimizer and FD controls, and the viewer actions when tested. |
 | `initial_design`, `design`, `physical_parameters` | Starting and final `U`, and the mapped final `P` applied to the scene. |
 | `observed_dofs`, `initial_loss`, `final_loss` | Selected simulated output at the final design and reported objective change. Interpret the output using the selector and loss for this case. |
-| `optimization` | Per-step loss before and after the update, method, resulting parameters and rejected trials. |
+| `optimization` | Loss and design after each optimizer call. The optional gradient descent check also records its trial steps. |
 | `finite_difference_status`, `finite_differences` | Verdict, checked design/stage and per-step-size comparisons when FD was requested. |
-| `forward_evaluations`, `backward_evaluations` | Recorded evaluation counts. Trial evaluations, FD probes and the final report can add forward calls to an optimization epoch. |
 
-In one run of the command above, case 1 changed `design` from `(4, 0)` to
-approximately `(12.449, 2.819)`. Those are the striker's launch velocity
-components. The corresponding `observed_dofs` were approximately
-`(1.558, -0.039, -0.131)`, the receiver's translation after 25 frames. With
-target `(2, 0, 0)`, the loss fell from 83.371 to 21.672. The initial gradient
-check passed for both velocity components. Other examples can have different
-signs and units. Case 19
-minimizes negative integrated height, so a more negative value means a higher
-ball at the terminal frame. See the [example catalog](README.md).
+Interpret each loss using its case. For example, case 19 minimizes negative
+integrated height, so a more negative value means a higher ball at the
+terminal frame. See the [example catalog](README.md).

@@ -1,17 +1,12 @@
 """Fit the native discrete-shell bending coefficient to one free corner's height."""
 
 import argparse
-import json
 from pathlib import Path
-import platform
 import sys
 import tempfile
-import time
-from types import SimpleNamespace
 
 import numpy as np
 import torch
-import uipc
 from uipc import Engine, Logger, Scene, World, builtin, view
 from uipc.geometry import trimesh, label_surface
 from uipc.constitution import NeoHookeanShell, DiscreteShellBending
@@ -20,16 +15,9 @@ from uipc.torch import DiffSimModule, DiffSimParameter, DiffSimLR
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from example_runtime import RejectedTrial
 
-ROOT = Path(__file__).resolve().parents[1]
-OUTPUT_ROOT = ROOT.parents[1] / "output" / "examples" / "backward"
 
-
-def main(argv=None):
-    name = "5_diff_discrete_shell_bending"
-    cli = parser(__doc__, frames=30)
-    cli.add_argument("--initial-kappa", type=float, default=1500.0)
-    args = prepare(cli.parse_args(argv), name)
-
+def build_case(args, workspace):
+    args.dt = 0.01
     cfg = Scene.default_config()
     cfg["dt"] = args.dt
     cfg["gravity"] = [[0.0], [-9.81], [0.0]]
@@ -37,10 +25,10 @@ def main(argv=None):
     cfg["contact"]["friction"]["enable"] = True
     cfg["contact"]["d_hat"] = 0.001
     cfg["newton"]["semi_implicit"]["enable"] = 0
-    cfg["newton"]["velocity_tol"] = args.newton_tol
+    cfg["newton"]["velocity_tol"] = 1e-8
     cfg["newton"]["velocity_tol_relative"] = 0.0
     cfg["linear_system"]["tol_rate"] = 1e-10
-    cfg["diff_sim"]["linear_system"]["tol_rate"] = args.adjoint_tol
+    cfg["diff_sim"]["linear_system"]["tol_rate"] = 1e-14
     scene = Scene(cfg)
     mesh = trimesh(
         np.array([[-0.5, 0.0, 0.5], [0.5, 0.0, 0.5], [0.5, 0.0, -0.5], [-0.5, 0.0, -0.5]]),
@@ -50,8 +38,7 @@ def main(argv=None):
     NeoHookeanShell().apply_to(mesh)
     if args.initial_kappa <= 0:
         raise ValueError("initial-kappa must be positive")
-    # The selected attribute is raw kappa, not Young's modulus. The old script
-    # overwrote it with 1500 after init despite naming the value 'E'.
+    # The selected attribute is raw hinge stiffness, not Young's modulus.
     DiscreteShellBending().apply_to(mesh, float(args.initial_kappa))
     view(mesh.vertices().find(builtin.is_fixed)).reshape(-1)[:] = [1, 1, 1, 0]
     # P[0] controls the raw hinge stiffness kappa.
@@ -62,10 +49,11 @@ def main(argv=None):
         parameters.U().copy_(torch.as_tensor([np.sqrt(args.initial_kappa)], dtype=torch.float64).reshape(-1))
         parameters.sync()
 
+    Logger.set_level(Logger.Level.Warn)
     engine_config = Engine.default_config()
     engine_config["gpu"]["device"] = args.gpu
     engine_config["extras"]["gui"]["enable"] = not args.headless
-    engine = Engine("cuda", str(args.output / "world"), engine_config)
+    engine = Engine("cuda", str(workspace), engine_config)
     world = World(engine)
     world.init(scene)
     if not world.is_valid():
@@ -87,371 +75,122 @@ def main(argv=None):
         loss = 1000 * (x + 0.3).square().sum()
         return loss, x
 
-    example = SimpleNamespace(
-        name=name, args=args, scene=scene, engine=engine, world=world,
-        module=model, parameter=parameters, objective=objective,
-        metadata=dict(
-            parameter="raw Discrete Shells bending kappa",
-            initial_kappa=args.initial_kappa,
-            target_y=-0.3,
-            loss="1000 * squared free-corner height error",
-        ),
-        targets=None, slots=[], design_check=None, extra_report=None, design_projector=None,
-    )
-
-    example.initial_design = parameters.U().detach().clone()
-    example.trace = []
-    example.forward_evaluations = example.backward_evaluations = 0
-    example.fd_status = example.initial_objective = None
-    example.optimizer_scale = 1.0
-    example.evaluate = lambda grad=False: evaluate(example, grad)
-    example.restore = lambda design: restore(example, design)
-    example.optimize_once = lambda: optimize_once(example)
-    if example.args.headless:
-        example.initial_objective = example.evaluate()[0].item()
-        print(f"Initial loss: {example.initial_objective:.12g}", flush=True)
-    fd, completed = None, 0
-    if args.fd:
-        from example_runtime import check_before_optimization
-
-        fd, completed = check_before_optimization(example)
-    if fd is not None and not example.fd_status["passed"]:
-        report(example, fd)
-        raise RuntimeError(
-            f"Finite-difference check failed; see {example.args.output / 'results.json'}"
-        )
-    if example.args.headless:
-        for _ in range(completed, example.args.epochs):
-            example.optimize_once()
-        report(example, fd)
-    else:
-        show(example)
-        report(example, fd)
-    print(f"Results: {example.args.output}", flush=True)
-    return 0
-
-
-def optimize_once(example):
-    args, parameters = example.args, example.parameter
-    if args.optimizer == "pure_gradient_descent":
-        from pure_gradient_descent import pure_gradient_descent_step
-
-        return pure_gradient_descent_step(example)
-
-    initial = parameters.U().detach().clone()
-    try:
-        before = example.evaluate()[0].item()
-        rejected = []
-        for attempt in range(8):
-            # Restart from the accepted design when a trial cannot be used.
-            example.restore(initial)
-            rate = args.lr * (0.5**attempt)
-            fallback = attempt > 0
-            inner_iterations = 1 if fallback else args.inner_iterations
-            optimizer = torch.optim.LBFGS(
-                example.module.parameters(), lr=rate, max_iter=inner_iterations,
-                max_eval=max(12, 2 * args.inner_iterations), history_size=10,
-                line_search_fn=None if fallback else "strong_wolfe",
-                tolerance_grad=1e-12, tolerance_change=1e-15,
-            )
-            feasibility = DiffSimLR(example.module, optimizer)
-
-            def closure():
-                optimizer.zero_grad()
-                loss, _ = example.evaluate(grad=True)
-                scaled_loss = loss * example.optimizer_scale
-                scaled_loss.backward()
-                example.backward_evaluations += 1
-                if parameters.U().grad is None or not torch.isfinite(parameters.U().grad).all():
-                    raise RuntimeError("Nonfinite or missing physical gradient")
-                return scaled_loss
-
+    def restore(design):
+        if not world.recover(0) or world.frame() != 0:
+            raise RuntimeError("Could not recover frame 0")
+        with torch.no_grad():
+            previous = parameters.U().detach().clone()
+            parameters.U().copy_(design)
             try:
-                optimizer.step(closure)
-                if example.design_projector:
-                    example.restore(example.design_projector(parameters.U().detach()))
-                after = example.evaluate()[0].item()
-                if after > before + 1e-10 * max(1.0, abs(before)):
-                    raise RuntimeError(f"Trial increased the objective from {before} to {after}")
-                record = dict(
-                    before=before, after=after, learning_rate=rate, inner_iterations=inner_iterations,
-                    method="gradient_backtracking" if fallback else "lbfgs",
-                    rejected_trials=rejected, design=parameters.U().detach().tolist(),
-                    physical_parameters=parameters.physical_values().detach().tolist(),
-                )
-                example.world.retrieve()
-                example.trace.append(record)
-                print(json.dumps({
-                    "before": before, "after": after, "learning_rate": rate, "rejected_trials": rejected,
-                    "parameter_count": len(record["design"]),
-                    "physical_preview": record["physical_parameters"][:6],
-                }), flush=True)
-                return record
-            except (RuntimeError, ValueError, uipc.Exception) as error:
-                rejected.append(str(error).splitlines()[0])
-            finally:
-                feasibility._hook.remove()
-        raise RuntimeError("No acceptable optimization step after eight retries: " + "; ".join(rejected))
-    except Exception:
-        if example.world.is_valid():
-            example.restore(initial)
-            example.world.retrieve()
-        raise
+                parameters.sync()
+            except Exception:
+                parameters.U().copy_(previous)
+                raise
+
+    def optimize_once():
+        design = parameters.U().detach().clone()
+        optimizer = torch.optim.LBFGS(
+            model.parameters(), lr=1.0, max_iter=args.inner_iterations,
+            max_eval=max(12, 2 * args.inner_iterations), history_size=10,
+            line_search_fn="strong_wolfe",
+            tolerance_grad=1e-12, tolerance_change=1e-15,
+        )
+        feasibility = DiffSimLR(model, optimizer)
+
+        def closure():
+            optimizer.zero_grad()
+            loss, _ = objective()
+            loss.backward()
+            return loss
+
+        try:
+            optimizer.step(closure)
+            with torch.no_grad():
+                loss, _ = objective()
+
+        except Exception:
+            if world.is_valid():
+                restore(design)
+                world.retrieve()
+            raise
+        finally:
+            feasibility._hook.remove()
+        world.retrieve()
+        return loss.item()
+
+    return scene, world, parameters, objective, optimize_once, restore, None
 
 
-def show(example):
+def show(scene, world, parameters, optimize_once, restore, targets, frames):
     import polyscope as ps
     from polyscope import imgui
     from uipc.gui import SceneGUI
 
-    ps.set_program_name(example.name)
     ps.init()
     ps.set_up_dir("y_up")
-    gui = SceneGUI(example.scene, surf_type="split")
-    gui.register()
-    if example.targets is not None:
-        target = ps.register_point_cloud("Target", np.asarray(example.targets).reshape(-1, 3))
-        target.set_color((0.9, 0.15, 0.15))
-        target.set_radius(0.015, relative=True)
-
-    def fit_view():
-        ps.update_scene_extents()
-        lo, hi = map(np.asarray, ps.get_bounding_box())
-        center = (lo + hi) / 2
-        diagonal = max(float(np.linalg.norm(hi - lo)), 1e-3)
-        direction = np.array([1.0, 0.7, 2.0])
-        direction /= np.linalg.norm(direction)
-        ps.look_at(center + 2 * diagonal * direction, center)
-
-    # Fit all objects with space for the controls. Optimization preserves
-    # the user's camera unless Fit View is selected.
-    fit_view()
-    state = dict(run=False, error="", loss=None, smoke_phase=0, actions=[])
+    viewer = SceneGUI(scene, surf_type="split")
+    viewer.register()
+    if targets is not None:
+        ps.register_point_cloud("Target", np.asarray(targets).reshape(-1, 3)).set_color((0.9, 0.15, 0.15))
+    running = False
 
     def update():
-        imgui.TextUnformatted(f"Frame: {example.world.frame()} / {example.args.frames}")
-        physical = example.parameter.physical_values().detach()
-        preview = ", ".join(f"{v:.6g}" for v in physical[:6].tolist())
-        imgui.TextUnformatted(
-            f"Parameters: {preview}"
-            + (f" ... ({physical.numel()} entries)" if physical.numel() > 6 else "")
-        )
-        if state["loss"] is not None:
-            imgui.TextUnformatted(f"Loss: {state['loss']:.8g}")
-        try:
-            if imgui.Button("Fit View"):
-                fit_view()
-            phase = state["smoke_phase"] if example.args.gui_smoke else -1
-            if imgui.Button("Run / Stop") or phase == 0:
-                state["run"] = not state["run"]
-                if state["run"]:
-                    reset(example)
-                    gui.update()
-                    state["actions"].append("run")
-            if imgui.Button("Reset") or phase == 1:
-                state["run"] = False
-                reset(example)
-                gui.update()
-                state["actions"].append("reset")
-            optimize = imgui.Button("Optimize")
-            if phase == 2:
-                optimize = True
-            if optimize:
-                state["run"] = False
-                state["loss"] = example.optimize_once()["after"]
-                gui.update()
-                state["actions"].append("optimize")
-                example.metadata["gui_actions"] = list(state["actions"])
-                report(example)
-            if state["run"]:
-                if example.world.frame() < example.args.frames:
-                    example.world.advance()
-                    if not example.world.is_valid() or not example.engine.frame_stats()["converged"]:
-                        raise RuntimeError(f"Preview failed at frame {example.world.frame()}")
-                    example.world.retrieve()
-                    gui.update()
-                else:
-                    state["run"] = False
-            state["smoke_phase"] += 1
-        except Exception as error:
-            state["error"] = str(error).splitlines()[0]
-            state["run"] = False
-            if example.args.gui_smoke:
-                raise
-        if state["error"]:
-            imgui.TextUnformatted(state["error"])
+        nonlocal running
+        imgui.TextUnformatted(f"Frame: {world.frame()} / {frames}")
+        if imgui.Button("Run / Stop"):
+            running = not running
+            if running:
+                restore(parameters.U().detach())
+        if imgui.Button("Reset"):
+            running = False
+            restore(parameters.U().detach())
+            world.retrieve()
+            viewer.update()
+        if imgui.Button("Optimize"):
+            running = False
+            print("Loss:", optimize_once())
+            viewer.update()
+        if running and world.frame() < frames:
+            world.advance()
+            if not world.is_valid():
+                raise RuntimeError(f"Preview failed at frame {world.frame()}")
+            world.retrieve()
+            viewer.update()
+            running = world.frame() < frames
 
     ps.set_user_callback(update)
-    ps.show(forFrames=6 if example.args.gui_smoke else None)
-    if example.args.gui_smoke:
-        if state["error"] or state["actions"] != ["run", "reset", "optimize"]:
-            raise RuntimeError(f"GUI smoke did not complete its actions: {state}")
-        ps.screenshot(str(example.args.output / "viewer.png"), include_UI=True)
-    ps.remove_all_structures()
-
-
-# Workspace and evidence for this script.
-def evaluate(example, grad=False):
-    if example.design_check:
-        example.design_check()
-    with torch.set_grad_enabled(grad):
-        value, output = example.objective()
-    example.forward_evaluations += 1
-    if value.ndim != 0:
-        raise RuntimeError("The objective must be a scalar")
-    if not bool(torch.isfinite(value)):
-        raise RejectedTrial("The objective must be finite")
-    return value, output
-
-def restore(example, design):
-    recover_initial_frame(example)
-    with torch.no_grad():
-        previous = example.parameter.U().detach().clone()
-        try:
-            example.parameter.U().copy_(design)
-            if example.design_check:
-                example.design_check()
-            example.parameter.sync()
-        except Exception:
-            example.parameter.U().copy_(previous)
-            raise
-
-def recover_initial_frame(example):
-    if not example.world.recover(0) or example.world.frame() != 0:
-        raise RuntimeError("Could not recover the simulation checkpoint at frame 0")
-
-def reset(example):
-    recover_initial_frame(example)
-    example.parameter.sync()
-    example.world.retrieve()
-
-
-def report(example, fd=None):
-    value, output = example.evaluate()
-    example.world.retrieve()
-    record = dict(
-        name=example.name,
-        frames=example.args.frames,
-        dt=example.args.dt,
-        backend_version=uipc.__version__,
-        torch_version=torch.__version__,
-        python_version=platform.python_version(),
-        configuration={
-            key: str(value) if isinstance(value, Path) else value
-            for key, value in vars(example.args).items()
-        },
-        metadata=example.metadata,
-        initial_design=example.initial_design.tolist(),
-        design=example.parameter.U().detach().tolist(),
-        physical_parameters=example.parameter.physical_values().detach().tolist(),
-        final_loss=value.item(),
-        initial_loss=(
-            example.initial_objective
-            if example.initial_objective is not None
-            else (example.trace[0]["before"] if example.trace else None)
-        ),
-        observed_dofs=output.detach().tolist(),
-        finite_differences=fd,
-        finite_difference_status=example.fd_status,
-        optimization=example.trace,
-        forward_evaluations=example.forward_evaluations,
-        backward_evaluations=example.backward_evaluations,
-    )
-    record["optimizer_objective_scale"] = example.optimizer_scale
-    if example.extra_report:
-        record.update(example.extra_report(output))
-    (example.args.output / "results.json").write_text(
-        json.dumps(record, indent=2), encoding="utf-8"
-    )
-    if example.slots:
-        transforms = {
-            str(i): np.array(view(slot.geometry().transforms()), copy=True)
-            for i, slot in enumerate(example.slots)
-        }
-        np.savez(example.args.output / "final_transforms.npz", **transforms)
-    return record
-
-
-def parser(description, *, frames, dt=0.01, inner=10):
-    cli = argparse.ArgumentParser(description=description)
-    display = cli.add_mutually_exclusive_group()
-    display.add_argument("--headless", action="store_true")
-    display.add_argument("--gui", action="store_true")
-    cli.add_argument("--output", type=Path)
-    cli.add_argument("--assets", type=Path, default=ROOT / "assets")
-    cli.add_argument("--optimizer", choices=("default", "pure_gradient_descent"), default="default")
-    for name, kind, default in (
-        ("frames", int, frames), ("dt", float, dt), ("epochs", int, 3),
-        ("inner-iterations", int, inner), ("lr", float, 1.0), ("gpu", int, 0),
-        ("resistance", float, 1e9), ("newton-tol", float, 1e-8),
-        ("adjoint-tol", float, 1e-14), ("search-radius", float, 1.0),
-        ("fd-atol", float, 5e-6), ("fd-rtol", float, 2e-3),
-        ("fd-max-probes", int, 7), ("fd-directions", int, 3),
-    ):
-        cli.add_argument("--" + name, type=kind, default=default)
-    cli.add_argument("--fd-steps", type=float, nargs="+", default=[1e-4, 3e-5])
-    for name in ("verbose", "fd", "fd-after-first-step", "gui-smoke"):
-        cli.add_argument("--" + name, action="store_true")
-    return cli
-
-
-def reserve_run_directory(requested, default):
-    run = (requested or default).resolve()
-    run.parent.mkdir(parents=True, exist_ok=True)
-    if requested is None:
-        try:
-            run.mkdir()
-        except FileExistsError:
-            run = Path(tempfile.mkdtemp(prefix=run.name + "-", dir=run.parent))
-    else:
-        run.mkdir(exist_ok=True)
-        if any(run.iterdir()):
-            raise FileExistsError(f"Refusing to overwrite an existing run: {run}")
-    # An explicit empty directory can otherwise be selected twice before the
-    # first Engine has written anything. Only one process can claim it.
-    (run / ".uipc-run").touch(exist_ok=False)
-    return run
-
-
-def prepare(args, name):
-    if args.headless and args.gui_smoke:
-        raise ValueError("gui-smoke requires the interactive viewer")
-    if args.fd_after_first_step:
-        if not args.headless or args.epochs < 1:
-            raise ValueError("fd-after-first-step requires headless mode and at least one epoch")
-        args.fd = True
-    if args.frames < 1 or args.epochs < 0 or args.inner_iterations < 1:
-        raise ValueError("frames/inner-iterations must be positive and epochs nonnegative")
-    if not np.isfinite(args.search_radius) or args.search_radius <= 0:
-        raise ValueError("search-radius must be finite and positive")
-    controls = np.array([args.dt, args.lr, args.newton_tol], dtype=float)
-    if not np.isfinite(controls).all() or np.any(controls <= 0):
-        raise ValueError("dt, lr and newton-tol must be finite and positive")
-    if not np.isfinite(args.adjoint_tol) or not 0 < args.adjoint_tol < 1:
-        raise ValueError("adjoint-tol must be finite and strictly between zero and one")
-    if not np.isfinite(args.resistance) or args.resistance < 0:
-        raise ValueError("Differentiation requires a finite nonnegative contact resistance")
-    if args.gpu < 0 or any(not np.isfinite(step) or step <= 0 for step in args.fd_steps):
-        raise ValueError("GPU index must be nonnegative and FD steps positive")
-    tolerances = np.array([args.fd_atol, args.fd_rtol])
-    if not np.isfinite(tolerances).all() or np.any(tolerances < 0) or not np.any(tolerances > 0):
-        raise ValueError("FD tolerances must be finite and nonnegative, with at least one positive")
-    if args.fd_directions < 1:
-        raise ValueError("fd-directions must be positive")
-    if args.fd_max_probes < 2:
-        raise ValueError("fd-max-probes must be at least two")
-    args.assets = args.assets.resolve()
-    if not args.assets.is_dir():
-        raise FileNotFoundError(f"Assets directory not found: {args.assets}")
-    args.output = reserve_run_directory(
-        args.output, OUTPUT_ROOT / name / time.strftime("%Y%m%d-%H%M%S")
-    )
-    Logger.set_level(Logger.Level.Info if args.verbose else Logger.Level.Warn)
-    return args
+    ps.show()
 
 
 def offset(slot):
     return int(np.asarray(view(slot.geometry().meta().find(builtin.dof_offset))).reshape(-1)[0])
 
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--inner-iterations", type=int, default=10)
+    parser.add_argument("--frames", type=int, default=30)
+    parser.add_argument("--gpu", type=int, default=0)
+    parser.add_argument("--initial-kappa", type=float, default=1500.0)
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    output = Path(__file__).resolve().parents[3] / "output" / "examples" / "backward"
+    output.mkdir(parents=True, exist_ok=True)
+    workspace = Path(tempfile.mkdtemp(prefix="5_diff_discrete_shell_bending-", dir=output))
+    scene, world, parameters, objective, step, restore, targets = build_case(args, workspace)
+    if args.headless:
+        with torch.no_grad():
+            print("Initial loss:", objective()[0].item())
+        for _ in range(args.epochs):
+            print("Loss:", step())
+    else:
+        show(scene, world, parameters, step, restore, targets, args.frames)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

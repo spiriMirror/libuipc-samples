@@ -239,7 +239,7 @@ def build_case(args, workspace):
                 world.retrieve()
             raise
         finally:
-            feasibility._hook.remove()
+            feasibility.close()
         world.retrieve()
         return loss.item()
 

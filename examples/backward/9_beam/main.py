@@ -239,7 +239,7 @@ def build_case(args, workspace):
                     world.retrieve()
                 raise
             finally:
-                feasibility._hook.remove()
+                feasibility.close()
         restore(design)
         world.retrieve()
         raise RuntimeError(f"No acceptable optimization step: {rejection}")

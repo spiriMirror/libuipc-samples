@@ -34,7 +34,7 @@ COLORS = ((0.65, 0.65, 0.7), (0.9, 0.35, 0.2), (0.2, 0.5, 0.9))
 
 
 def grid(resolution):
-    """Unit square in XY, +Z normals: rest axes a=world X, b=world Y."""
+    """Unit square with +Z normals and material axes parallel to X and Y."""
     x, y = np.meshgrid(np.linspace(0, 1, resolution + 1),
                        np.linspace(0, 1, resolution + 1))
     vertices = np.column_stack((x.ravel(), y.ravel(), np.zeros(x.size)))
@@ -42,8 +42,10 @@ def grid(resolution):
     for j in range(resolution):
         for i in range(resolution):
             v = j * (resolution + 1) + i
-            cells.extend(((v, v + 1, v + resolution + 2),
-                          (v, v + resolution + 2, v + resolution + 1)))
+            # The first rest edge defines material axis a on each triangle.
+            top_left = v + resolution + 1
+            cells.extend(((v, v + 1, top_left + 1),
+                          (top_left + 1, top_left, v)))
     return vertices, np.asarray(cells, dtype=np.int32)
 
 
@@ -62,6 +64,10 @@ def create_scene(args):
     stiff = ElasticModuli2D.youngs_poisson(args.stiff_young, args.stiff_poisson)
     shear = ElasticModuli2D.youngs_poisson(10.0, 0.25)
     local, triangles = grid(args.resolution)
+    if args.validate:
+        first_edges = local[triangles[:, 1]] - local[triangles[:, 0]]
+        if not np.allclose(np.abs(first_edges), [1 / args.resolution, 0, 0]):
+            raise RuntimeError("Material axis a must be parallel to X on every triangle")
     fixed = np.isclose(local[:, 0], 0) | np.isclose(local[:, 1], 0)
     right = np.isclose(local[:, 0], 1)
     top = np.isclose(local[:, 1], 1)

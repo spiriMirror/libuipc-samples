@@ -18,11 +18,14 @@ Usage:
   python main.py                  # GUI with run/stop
   python main.py --headless [N]   # N frames (default 100)
 """
-import os, sys
+import os
+from pathlib import Path
+import sys
+import time
 
 import numpy as np
 import uipc
-from uipc import Logger, Timer, Transform, Vector3, view
+from uipc import Logger, view
 from uipc.core import Engine, World, Scene
 from uipc.geometry import (SimplicialComplexIO, flip_inward_triangles, ground,
                            label_surface, label_triangle_orient)
@@ -32,11 +35,18 @@ from uipc.unit import MPa
 
 from asset_dir import AssetDir
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from benchmark_utils import (configure_benchmark_timers, emit_benchmark_result,
+                             report_timers_if_enabled, snapshot_frame_stats)
+
 HEADLESS = "--headless" in sys.argv
 _positional = [a for a in sys.argv[1:] if not a.startswith("--")]
 N_FRAMES = int(_positional[0]) if _positional else 100
+if N_FRAMES < 1:
+    raise ValueError("Frame count must be positive")
 
-Logger.set_level(Logger.Level.Info if HEADLESS else Logger.Level.Warn)
+configure_benchmark_timers()
+Logger.set_level(getattr(Logger.Level, os.environ.get("WB_LOG", "Warn")))
 
 workspace = AssetDir.output_path(__file__)
 engine = Engine("cuda", workspace)
@@ -71,16 +81,18 @@ COUNT_Y = 4
 FEM_TOP = 0.8   # Stiff fem_height = -0.8 with negated offsets
 ABD_TOP = 0.6   # Stiff abd_height = -0.6 with negated offsets
 
+# All 128 cubes share the same topology and positive uniform scale.
+cube = SimplicialComplexIO().read(f"{tetmesh_path}/stiff_cube.msh")
+label_surface(cube)
+label_triangle_orient(cube)
+cube = flip_inward_triangles(cube)
+view(cube.positions())[:] *= SCALE
+
 
 def make_cube(x, y, z, kind):
-    t = Transform.Identity()
-    t.translate(Vector3.Values([x, y, z]))
-    t.scale(SCALE)
-    mesh = SimplicialComplexIO(t).read(f"{tetmesh_path}/stiff_cube.msh")
-    label_surface(mesh)
-    label_triangle_orient(mesh)
-    mesh = flip_inward_triangles(mesh)
-    if(kind == "abd"):
+    mesh = cube.copy()
+    view(mesh.positions()).reshape(-1, 3)[:] += (x, y, z)
+    if kind == "abd":
         abd.apply_to(mesh, 100 * MPa, 1e3)
     else:
         snh.apply_to(mesh, ElasticModuli.youngs_poisson(1e4, 0.49), 1e3)
@@ -107,24 +119,32 @@ world.init(scene)
 # --------------------------------------------------------------------------
 if HEADLESS:
     fem_geo_id = fem_obj.geometries().ids()[0]
-    import time
     frame_ms = []
-    for _ in range(N_FRAMES):
+    frame_stats = []
+    for frame in range(1, N_FRAMES + 1):
         t0 = time.perf_counter()
         world.advance()
         world.retrieve()
         frame_ms.append((time.perf_counter() - t0) * 1e3)
-        if world.frame() % 10 == 0:
+        frame_stats.append(snapshot_frame_stats(engine))
+        if not world.is_valid() or world.frame() != frame:
+            raise RuntimeError(f"Simulation failed at frame {frame}")
+        if frame % 10 == 0 or frame == N_FRAMES:
             slot, _ = scene.geometries().find(fem_geo_id)
             pos = np.asarray(
                 slot.geometry().vertices().find("position").view()).reshape(-1, 3)
             c = pos.mean(axis=0)
             print(f"track f{world.frame()} centroid=({c[0]:.4f},{c[1]:.4f},{c[2]:.4f})",
                   flush=True)
-    import statistics
-    print(f"TOTAL frames={N_FRAMES} mean={statistics.mean(frame_ms):.1f}ms "
-          f"median={statistics.median(frame_ms):.1f}ms", flush=True)
-    Timer.report()
+
+    emit_benchmark_result(
+        frame_ms, frame_stats,
+        observables={
+            "final_frame": int(world.frame()),
+            "fem_centroid": c.tolist(),
+        },
+    )
+    report_timers_if_enabled()
 else:
     import polyscope as ps
     from polyscope import imgui

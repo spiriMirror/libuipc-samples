@@ -156,7 +156,7 @@ if HEADLESS:
         frame_stats.append(snapshot_frame_stats(engine))
 
         slot, _ = scene.geometries().find(ball_geo_id)
-        transform = np.asarray(view(slot.geometry().transforms())[0]).reshape(4, 4)
+        transform = np.asarray(slot.geometry().transforms().view()[0]).reshape(4, 4)
         final_center = transform[:3, :3] @ local_center + transform[:3, 3]
         if i % 25 == 0 or i == N_FRAMES - 1:
             print(

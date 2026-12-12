@@ -13,11 +13,14 @@ Usage:
   python main.py                  # GUI with run/stop
   python main.py --headless [N]   # N frames (default 100)
 """
-import os, sys
+import os
+from pathlib import Path
+import sys
+import time
 
 import numpy as np
 import uipc
-from uipc import Logger, Timer, Transform, Vector3, builtin, view, Animation
+from uipc import Logger, Transform, Vector3, builtin, view, Animation
 from uipc.core import Engine, World, Scene
 from uipc.geometry import (SimplicialComplexIO, flip_inward_triangles, ground,
                            label_surface, label_triangle_orient)
@@ -25,11 +28,18 @@ from uipc.constitution import ElasticModuli, StableNeoHookean, SoftPositionConst
 
 from asset_dir import AssetDir
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from benchmark_utils import (configure_benchmark_timers, emit_benchmark_result,
+                             report_timers_if_enabled, snapshot_frame_stats)
+
 HEADLESS = "--headless" in sys.argv
 _positional = [a for a in sys.argv[1:] if not a.startswith("--")]
 N_FRAMES = int(_positional[0]) if _positional else 100
+if N_FRAMES < 1:
+    raise ValueError("Frame count must be positive")
 
-Logger.set_level(Logger.Level.Info if HEADLESS else Logger.Level.Warn)
+configure_benchmark_timers()
+Logger.set_level(getattr(Logger.Level, os.environ.get("WB_LOG", "Warn")))
 
 workspace = AssetDir.output_path(__file__)
 engine = Engine("cuda", workspace)
@@ -74,29 +84,24 @@ END_MASK = np.abs(rest_pos[:, 0]) > 0.5 - EPS
 print(f"soft constraint num: {END_MASK.sum()}")
 
 ANGULAR_VEL = np.pi / 5  # rad/s
-ROT_PER_STEP = None      # filled per frame below
+# Both ends use the same cosine and opposite sines. Only the angle changes.
+direction = np.where(rest_pos[:, 0] < 0, 1.0, -1.0)
+signed_y = rest_pos[:, 1] * direction
+signed_z = rest_pos[:, 2] * direction
+constrained = END_MASK.astype(np.int32)
 
 animator = scene.animator()
 
 
 def twist(info: Animation.UpdateInfo):
     geo: SimplicialComplex = info.geo_slots()[0].geometry()
-    rest_geo: SimplicialComplex = info.rest_geo_slots()[0].geometry()
-    rest = np.asarray(rest_geo.positions().view()).reshape(-1, 3)
-
-    ic_view = view(geo.vertices().find(builtin.is_constrained))
-    ap_view = view(geo.vertices().find(builtin.aim_position))
-
-    # absolute twist angle this frame; x<0 end one way, x>0 end the other
+    aim = view(geo.vertices().find(builtin.aim_position)).reshape(-1, 3)
     theta = ANGULAR_VEL * info.dt() * info.frame()
-    th = np.where(rest[:, 0] < 0, theta, -theta)
-    c, s = np.cos(th), np.sin(th)
-    aim = rest.copy()
-    aim[:, 1] = rest[:, 1] * c - rest[:, 2] * s
-    aim[:, 2] = rest[:, 1] * s + rest[:, 2] * c
-
-    ap_view[:] = aim.reshape(-1, 3, 1)  # Vector3 attribute view is (N,3,1)
-    ic_view[:] = END_MASK.astype(np.int32)
+    c, s = np.cos(theta), np.sin(theta)
+    aim[:, 0] = rest_pos[:, 0]
+    aim[:, 1] = rest_pos[:, 1] * c - signed_z * s
+    aim[:, 2] = signed_y * s + rest_pos[:, 2] * c
+    view(geo.vertices().find(builtin.is_constrained))[:] = constrained
 
 
 animator.insert(bar_obj, twist)
@@ -108,16 +113,19 @@ world.init(scene)
 
 # --------------------------------------------------------------------------
 if HEADLESS:
-    import time
     frame_ms = []
+    frame_stats = []
     bar_geo_id = bar_obj.geometries().ids()[0]
     end_vid = int(np.nonzero(END_MASK)[0][0])  # first constrained end vertex
-    for _ in range(N_FRAMES):
+    for frame in range(1, N_FRAMES + 1):
         t0 = time.perf_counter()
         world.advance()
         world.retrieve()
         frame_ms.append((time.perf_counter() - t0) * 1e3)
-        if world.frame() % 10 == 0:
+        frame_stats.append(snapshot_frame_stats(engine))
+        if not world.is_valid() or world.frame() != frame:
+            raise RuntimeError(f"Simulation failed at frame {frame}")
+        if frame % 10 == 0 or frame == N_FRAMES:
             slot, _ = scene.geometries().find(bar_geo_id)
             pos = np.asarray(
                 slot.geometry().vertices().find("position").view()).reshape(-1, 3)
@@ -126,10 +134,16 @@ if HEADLESS:
             print(f"track f{world.frame()} centroid=({c[0]:.4f},{c[1]:.4f},{c[2]:.4f})"
                   f" end_vid{end_vid}=({e[0]:.4f},{e[1]:.4f},{e[2]:.4f})",
                   flush=True)
-    import statistics
-    print(f"TOTAL frames={N_FRAMES} mean={statistics.mean(frame_ms):.1f}ms "
-          f"median={statistics.median(frame_ms):.1f}ms", flush=True)
-    Timer.report()
+
+    emit_benchmark_result(
+        frame_ms, frame_stats,
+        observables={
+            "final_frame": int(world.frame()),
+            "bar_centroid": c.tolist(),
+            "end_position": e.tolist(),
+        },
+    )
+    report_timers_if_enabled()
 else:
     import polyscope as ps
     from polyscope import imgui

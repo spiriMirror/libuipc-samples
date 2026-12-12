@@ -16,11 +16,14 @@ Usage:
   python main.py                  # GUI with run/stop
   python main.py --headless [N]   # N frames (default 100)
 """
-import os, sys
+import os
+from pathlib import Path
+import sys
+import time
 
 import numpy as np
 import uipc
-from uipc import Logger, Timer, Transform, Vector3, AngleAxis, builtin, view
+from uipc import Logger, Transform, Vector3, AngleAxis, builtin, view
 from uipc.core import Engine, World, Scene
 from uipc.geometry import (SimplicialComplexIO, ground, label_surface)
 from uipc.constitution import (ElasticModuli2D, StrainLimitingBaraffWitkinShell,
@@ -28,11 +31,18 @@ from uipc.constitution import (ElasticModuli2D, StrainLimitingBaraffWitkinShell,
 
 from asset_dir import AssetDir
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from benchmark_utils import (configure_benchmark_timers, emit_benchmark_result,
+                             report_timers_if_enabled, snapshot_frame_stats)
+
 HEADLESS = "--headless" in sys.argv
 _positional = [a for a in sys.argv[1:] if not a.startswith("--")]
 N_FRAMES = int(_positional[0]) if _positional else 100
+if N_FRAMES < 1:
+    raise ValueError("Frame count must be positive")
 
-Logger.set_level(Logger.Level.Info if HEADLESS else Logger.Level.Warn)
+configure_benchmark_timers()
+Logger.set_level(getattr(Logger.Level, os.environ.get("WB_LOG", "Warn")))
 
 workspace = AssetDir.output_path(__file__)
 engine = Engine("cuda", workspace)
@@ -83,14 +93,11 @@ max_y, min_x, max_x = pos[:, 1].max(), pos[:, 0].min(), pos[:, 0].max()
 is_fixed = cloth_mesh.vertices().find(builtin.is_fixed)
 if is_fixed is None:
     is_fixed = cloth_mesh.vertices().create(builtin.is_fixed, 0)
-is_fixed_view = view(is_fixed)
-pinned = 0
-for i in range(pos.shape[0]):
-    if pos[i, 1] > max_y - eps and (pos[i, 0] < min_x + eps
-                                    or pos[i, 0] > max_x - eps):
-        is_fixed_view[i] = 1
-        pinned += 1
-print(f"fixed vertex num: {pinned}")
+corners = (pos[:, 1] > max_y - eps) & (
+    (pos[:, 0] < min_x + eps) | (pos[:, 0] > max_x - eps)
+)
+view(is_fixed).reshape(-1)[corners] = 1
+print(f"fixed vertex num: {np.count_nonzero(corners)}")
 
 default_contact.apply_to(cloth_mesh)
 cloth_obj = scene.objects().create("cloth")
@@ -103,19 +110,29 @@ world.init(scene)
 
 # --------------------------------------------------------------------------
 if HEADLESS:
-    import time
     frame_ms = []
-    for _ in range(N_FRAMES):
+    frame_stats = []
+    for frame in range(1, N_FRAMES + 1):
         t0 = time.perf_counter()
         world.advance()
         world.retrieve()
         frame_ms.append((time.perf_counter() - t0) * 1e3)
-        if world.frame() % 10 == 0:
+        frame_stats.append(snapshot_frame_stats(engine))
+        if not world.is_valid() or world.frame() != frame:
+            raise RuntimeError(f"Simulation failed at frame {frame}")
+        if frame % 10 == 0 or frame == N_FRAMES:
             print(f"frame {world.frame()}: {frame_ms[-1]:.1f}ms", flush=True)
-    import statistics
-    print(f"TOTAL frames={N_FRAMES} mean={statistics.mean(frame_ms):.1f}ms "
-          f"median={statistics.median(frame_ms):.1f}ms", flush=True)
-    Timer.report()
+
+    slot, _ = scene.geometries().find(cloth_obj.geometries().ids()[0])
+    pos = np.asarray(slot.geometry().positions().view()).reshape(-1, 3)
+    emit_benchmark_result(
+        frame_ms, frame_stats,
+        observables={
+            "final_frame": int(world.frame()),
+            "cloth_min_y": float(pos[:, 1].min()),
+        },
+    )
+    report_timers_if_enabled()
 else:
     import polyscope as ps
     from polyscope import imgui

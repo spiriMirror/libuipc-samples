@@ -14,12 +14,10 @@ installation and headless simulation commands.
 
 ## Adapting cloth materials
 
-When the supplied stretch moduli already give the target tensile response,
-pass `strain_rate=0.0` explicitly to `StrainLimitingBaraffWitkinShell.apply_to`.
-At fractional extension `eps`, the axial tangent stiffness is the initial
-stiffness multiplied by `1 + 3 * strain_rate * eps`. With the default 100
-at 1% extension, the factor is `1 + 3 * 100 * 0.01 = 4`. At that same
-extension the axial force increases by a factor of 2.5.
+For `StrainLimitingBaraffWitkinShell`, the extra cubic penalty coefficient
+is `base stretch stiffness * strain_rate`. A stiffer base also increases
+the penalty in tension. If the base stiffness already matches your material,
+pass `strain_rate=0.0`. The default is 100.
 
 Keep the original values when reproducing a benchmark. In particular,
 sample 51 uses `strain_rate=10000` for that scene. Choose the coefficient

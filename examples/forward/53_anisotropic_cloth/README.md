@@ -48,9 +48,9 @@ frames and a stiff/soft coefficient ratio of at least 10.
 
 ## Material API and interpretation
 
-The extra cubic penalty coefficients are `Ka * strain_rate` and
-`Kb * strain_rate`. This example uses the default `100` on both axes.
-If `Ka` and `Kb` already match your material, pass `strain_rate=0.0`.
+The cubic tensile energy coefficients are `Ka * strain_rate` and
+`Kb * strain_rate`. This allows lower compression stiffness and helps
+reduce membrane locking. The default `strain_rate` is 100.
 
 ```python
 shell.apply_to(

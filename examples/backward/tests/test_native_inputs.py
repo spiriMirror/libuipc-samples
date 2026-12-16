@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import json
 from importlib import import_module
+from typing import get_type_hints
 import numpy as np
 import pytest
 import torch
@@ -14,6 +15,13 @@ from native_mesh import read_mesh, transformed, boundary_conditions, expression,
 affine_points = import_module("6_diff_Qs.main").affine_points
 
 CASES = sorted(ROOT.glob("*/opt.json"))
+
+
+def test_body_slice_annotation_resolves_to_builtin_slice():
+    from fem_data import Body
+
+    assert Body.slice is None
+    assert get_type_hints(Body)["slice"] == slice | None
 
 
 @pytest.mark.parametrize("opt_path", CASES, ids=lambda p: p.parent.name)

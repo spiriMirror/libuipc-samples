@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -59,15 +60,17 @@ def test_unexpected_wolfe_trial_error_restores_design_and_scene():
             raise IndexError("Observation index is incorrect")
         return (design - 2).square().sum(), design.detach().clone()
 
+    close = Mock()
     step = case_callback(
         BUNNY, "optimize_once",
         parameters=SimpleNamespace(U=lambda: design), model=model, args=SimpleNamespace(inner_iterations=3),
         world=SimpleNamespace(is_valid=lambda: True, retrieve=lambda: state.update(scene=state["native"])),
         restore=restore, objective=objective,
-        DiffSimLR=lambda *a: SimpleNamespace(_hook=SimpleNamespace(remove=lambda: None)),
+        DiffSimLR=lambda *args: SimpleNamespace(close=close),
     )
     with pytest.raises(IndexError, match="Observation index"):
         step()
+    close.assert_called_once_with()
     assert design.item() == state["native"] == state["scene"] == 0.0
 
 

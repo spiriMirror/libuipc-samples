@@ -4,6 +4,7 @@ This module reads authored inputs and computes reusable geometry integrals. It
 does not create a scene, bind differentiation attributes, or run a solver.
 """
 
+import builtins
 from dataclasses import dataclass
 
 import numpy as np
@@ -30,7 +31,7 @@ class Body:
     physical_lambda: np.ndarray | None = None
     physical_mu: np.ndarray | None = None
     shape_indices: np.ndarray | None = None
-    slice: slice | None = None
+    slice: builtins.slice | None = None
 
 
 def lame(material, dim):

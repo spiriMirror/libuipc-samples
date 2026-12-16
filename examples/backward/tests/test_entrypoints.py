@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 import torch
 
 import pytest
@@ -109,15 +110,25 @@ def test_invalid_wolfe_trial_recovers_with_a_bounded_gradient_step():
         with torch.no_grad():
             parameter.copy_(value)
 
+    hooks = []
+
+    def attach_hooks(model, optimizer):
+        hook = Mock(spec=["close"])
+        hooks.append(hook)
+        return hook
+
     step = case_callback(
         "9_beam/main.py", "optimize_once",
         model=model, parameters=SimpleNamespace(U=lambda: parameter),
         args=SimpleNamespace(inner_iterations=3), loss_scale=1.0,
         world=SimpleNamespace(retrieve=lambda: None, is_valid=lambda: True),
         objective=objective, restore=restore,
-        DiffSimLR=lambda *args: SimpleNamespace(_hook=SimpleNamespace(remove=lambda: None)),
+        DiffSimLR=attach_hooks,
     )
     loss = step()
+    assert len(hooks) == len(rejected) + 1
+    for hook in hooks:
+        hook.close.assert_called_once_with()
     assert len(rejected) == 2
     assert parameter.item() == 0.25
     assert loss < 4.0

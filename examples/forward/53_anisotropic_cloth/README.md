@@ -48,6 +48,11 @@ frames and a stiff/soft coefficient ratio of at least 10.
 
 ## Material API and interpretation
 
+This example treats both stretch moduli as small-strain inputs and
+intentionally increases the tangent stiffness fourfold at 1% extension.
+If your moduli already match the intended tensile response, change the
+last argument to `strain_rate=0.0`. Omitting it selects `100`.
+
 ```python
 shell.apply_to(
     mesh,

@@ -16,8 +16,10 @@ installation and headless simulation commands.
 
 When the supplied stretch moduli already give the target tensile response,
 pass `strain_rate=0.0` explicitly to `StrainLimitingBaraffWitkinShell.apply_to`.
-The default 100 adds extra stiffening in tension. At 1% extension it gives
-2.5 times the axial force and 4 times the tangent stiffness.
+At fractional extension `eps`, the axial tangent stiffness is the initial
+stiffness multiplied by `1 + 3 * strain_rate * eps`. With the default 100
+at 1% extension, the factor is `1 + 3 * 100 * 0.01 = 4`. At that same
+extension the axial force increases by a factor of 2.5.
 
 Keep the original values when reproducing a benchmark. In particular,
 sample 51 uses `strain_rate=10000` for that scene. Choose the coefficient

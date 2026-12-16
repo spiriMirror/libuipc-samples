@@ -48,8 +48,10 @@ frames and a stiff/soft coefficient ratio of at least 10.
 
 ## Material API and interpretation
 
-This example treats both stretch moduli as small-strain inputs and
-intentionally increases the tangent stiffness fourfold at 1% extension.
+This example treats both stretch moduli as small-strain inputs. Each axis
+has its own initial tangent stiffness (`2*Ka` or `2*Kb`). Multiply it by
+`1 + 3 * strain_rate * eps` at fractional extension `eps`. This example
+intentionally uses a factor of 4 at 1% extension on either axis.
 If your moduli already match the intended tensile response, change the
 last argument to `strain_rate=0.0`. Omitting it selects `100`.
 
